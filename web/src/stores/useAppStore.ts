@@ -37,6 +37,11 @@ const STORAGE_RIGHT_PANEL = 'opencortex.rightPanel';
 const STORAGE_SIDEBAR_WIDTH = 'opencortex.sidebarWidth';
 const STORAGE_RIGHT_PANEL_WIDTH = 'opencortex.rightPanelWidth';
 const STORAGE_LANGUAGE = 'opencortex.language';
+const STORAGE_MM_SIDEBAR_COLLAPSED = 'opencortex.mindmapSidebarCollapsed';
+const STORAGE_MM_SIDEBAR_WIDTH = 'opencortex.mindmapSidebarWidth';
+const STORAGE_MM_INSPECTOR_OPEN = 'opencortex.mindmapInspectorOpen';
+const STORAGE_MM_INSPECTOR_WIDTH = 'opencortex.mindmapInspectorWidth';
+const STORAGE_MM_WHEEL_MODE = 'opencortex.mindmapWheelMode';
 
 function readStorage(key: string): string {
   try {
@@ -155,6 +160,11 @@ interface AppState {
   rightPanel: RightPanel;
   sidebarWidth: number;
   rightPanelWidth: number;
+  mindmapSidebarCollapsed: boolean;
+  mindmapSidebarWidth: number;
+  mindmapInspectorOpen: boolean;
+  mindmapInspectorWidth: number;
+  mindmapWheelMode: 'pan' | 'zoom';
   setActiveTab: (tab: AppTab) => void;
   setServerUrl: (url: string) => void;
   setAuthToken: (token: string) => void;
@@ -173,6 +183,14 @@ interface AppState {
   toggleRightPanel: (panel: Exclude<RightPanel, 'none'>) => void;
   setSidebarWidth: (width: number) => void;
   setRightPanelWidth: (width: number) => void;
+  setMindmapSidebarCollapsed: (collapsed: boolean) => void;
+  toggleMindmapSidebar: () => void;
+  setMindmapSidebarWidth: (width: number) => void;
+  setMindmapInspectorOpen: (open: boolean) => void;
+  toggleMindmapInspector: () => void;
+  setMindmapInspectorWidth: (width: number) => void;
+  setMindmapWheelMode: (mode: 'pan' | 'zoom') => void;
+  toggleMindmapWheelMode: () => void;
 }
 
 export const useAppStore = create<AppState>((set, get) => ({
@@ -194,6 +212,11 @@ export const useAppStore = create<AppState>((set, get) => ({
   rightPanel: readRightPanel(),
   sidebarWidth: readPanelWidth(STORAGE_SIDEBAR_WIDTH, 272, 200, 480),
   rightPanelWidth: readPanelWidth(STORAGE_RIGHT_PANEL_WIDTH, 300, 220, 480),
+  mindmapSidebarCollapsed: readStorage(STORAGE_MM_SIDEBAR_COLLAPSED) === 'true',
+  mindmapSidebarWidth: readPanelWidth(STORAGE_MM_SIDEBAR_WIDTH, 260, 200, 420),
+  mindmapInspectorOpen: readStorage(STORAGE_MM_INSPECTOR_OPEN) !== 'false',
+  mindmapInspectorWidth: readPanelWidth(STORAGE_MM_INSPECTOR_WIDTH, 300, 240, 440),
+  mindmapWheelMode: readStorage(STORAGE_MM_WHEEL_MODE) === 'zoom' ? 'zoom' : 'pan',
   setActiveTab: (activeTab) => set({ activeTab }),
   setServerUrl: (serverUrl) => {
     const trimmed = serverUrl.trim().replace(/\/+$/, '');
@@ -291,6 +314,43 @@ export const useAppStore = create<AppState>((set, get) => ({
     const clamped = clamp(width, 220, 480);
     writeStorage(STORAGE_RIGHT_PANEL_WIDTH, String(clamped));
     set({ rightPanelWidth: clamped });
+  },
+  setMindmapSidebarCollapsed: (mindmapSidebarCollapsed) => {
+    writeStorage(STORAGE_MM_SIDEBAR_COLLAPSED, String(mindmapSidebarCollapsed));
+    set({ mindmapSidebarCollapsed });
+  },
+  toggleMindmapSidebar: () => {
+    const next = !get().mindmapSidebarCollapsed;
+    writeStorage(STORAGE_MM_SIDEBAR_COLLAPSED, String(next));
+    set({ mindmapSidebarCollapsed: next });
+  },
+  setMindmapSidebarWidth: (width) => {
+    const clamped = clamp(width, 200, 420);
+    writeStorage(STORAGE_MM_SIDEBAR_WIDTH, String(clamped));
+    set({ mindmapSidebarWidth: clamped });
+  },
+  setMindmapInspectorOpen: (mindmapInspectorOpen) => {
+    writeStorage(STORAGE_MM_INSPECTOR_OPEN, String(mindmapInspectorOpen));
+    set({ mindmapInspectorOpen });
+  },
+  toggleMindmapInspector: () => {
+    const next = !get().mindmapInspectorOpen;
+    writeStorage(STORAGE_MM_INSPECTOR_OPEN, String(next));
+    set({ mindmapInspectorOpen: next });
+  },
+  setMindmapInspectorWidth: (width) => {
+    const clamped = clamp(width, 240, 440);
+    writeStorage(STORAGE_MM_INSPECTOR_WIDTH, String(clamped));
+    set({ mindmapInspectorWidth: clamped });
+  },
+  setMindmapWheelMode: (mode) => {
+    writeStorage(STORAGE_MM_WHEEL_MODE, mode);
+    set({ mindmapWheelMode: mode });
+  },
+  toggleMindmapWheelMode: () => {
+    const next: 'pan' | 'zoom' = get().mindmapWheelMode === 'zoom' ? 'pan' : 'zoom';
+    writeStorage(STORAGE_MM_WHEEL_MODE, next);
+    set({ mindmapWheelMode: next });
   },
 }));
 

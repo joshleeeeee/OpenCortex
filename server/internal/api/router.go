@@ -39,9 +39,10 @@ func NewRouter(cfg config.Config, db *sql.DB) *gin.Engine {
 		log.Printf("warning: failed to sync notes index: %v", err)
 	}
 	notesHandler.Register(apiGroup.Group("/notes"))
-	mindmap.NewHandler(cfg.VaultDir).Register(apiGroup.Group("/mindmaps"))
+	assetsHandler := assets.NewHandler(cfg.VaultDir, db)
+	mindmap.NewHandler(cfg.VaultDir, assetsHandler).Register(apiGroup.Group("/mindmaps"))
 	todo.NewHandler(db).Register(apiGroup.Group("/todos"))
-	assets.NewHandler(cfg.VaultDir, db).Register(apiGroup.Group("/assets"))
+	assetsHandler.Register(apiGroup.Group("/assets"))
 
 	webui.RegisterSPA(r)
 	return r

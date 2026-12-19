@@ -13,6 +13,7 @@ import (
 
 	"github.com/opencortex-dev/opencortex/server/internal/api"
 	"github.com/opencortex-dev/opencortex/server/internal/config"
+	"github.com/opencortex-dev/opencortex/server/internal/module/mindmap"
 	"github.com/opencortex-dev/opencortex/server/internal/module/notes"
 	"github.com/opencortex-dev/opencortex/server/internal/storage"
 )
@@ -25,6 +26,9 @@ func main() {
 	}
 	if err := notes.EnsureWelcomeNote(cfg.VaultDir); err != nil {
 		log.Printf("warning: failed to ensure welcome note: %v", err)
+	}
+	if err := mindmap.EnsureWelcomeMindMap(cfg.VaultDir); err != nil {
+		log.Printf("warning: failed to ensure welcome mindmap: %v", err)
 	}
 
 	dbPath := filepath.Join(cfg.VaultDir, "data", "vault.db")

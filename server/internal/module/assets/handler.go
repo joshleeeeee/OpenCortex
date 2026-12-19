@@ -1,6 +1,7 @@
 package assets
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
@@ -108,6 +109,126 @@ func (h *Handler) thumbsDir() string {
 
 func (h *Handler) originalPath(hash, ext string) string {
 	return filepath.Join(h.originalsDir(), hash[:2], hash+ext)
+}
+
+// StoreBytes saves raw media bytes losslessly into the SHA-256 deduplicated asset store,
+// generating a thumbnail for raster images and recording metadata in assets_meta.
+func (h *Handler) StoreBytes(origName string, data []byte) (*AssetResponse, error) {
+	if len(data) == 0 {
+		return nil, errors.New("empty asset data")
+	}
+
+	if err := os.MkdirAll(h.originalsDir(), 0o755); err != nil {
+		return nil, fmt.Errorf("prepare originals dir: %w", err)
+	}
+
+	sum := sha256.Sum256(data)
+	hash := hex.EncodeToString(sum[:])
+
+	cleanName := filepath.Base(strings.TrimSpace(origName))
+	if cleanName == "" || cleanName == "." || cleanName == string(filepath.Separator) {
+		cleanName = hash[:12] + ".bin"
+	}
+
+	headerLen := len(data)
+	if headerLen > 512 {
+		headerLen = 512
+	}
+	mimeType := detectMimeType(cleanName, data[:headerLen], "")
+	ext := sanitizeExtension(filepath.Ext(cleanName), mimeType)
+
+	// Deduplicate if already present on disk & in DB.
+	if existing, ok := h.lookupAsset(hash); ok {
+		if existingOrig := h.originalPath(hash, existing.ext); fileExists(existingOrig) {
+			resp := buildResponse(hash, existing.origName, existing.mimeType, existing.size, existing.width, existing.height)
+			return &resp, nil
+		}
+	}
+
+	targetPath := h.originalPath(hash, ext)
+	if err := os.MkdirAll(filepath.Dir(targetPath), 0o755); err != nil {
+		return nil, fmt.Errorf("create shard dir: %w", err)
+	}
+
+	if !fileExists(targetPath) {
+		tmpFile, err := os.CreateTemp(h.originalsDir(), ".store-*")
+		if err != nil {
+			if wErr := os.WriteFile(targetPath, data, 0o644); wErr != nil {
+				return nil, wErr
+			}
+		} else {
+			tmpPath := tmpFile.Name()
+			if _, wErr := bytes.NewReader(data).WriteTo(tmpFile); wErr != nil {
+				_ = tmpFile.Close()
+				_ = os.Remove(tmpPath)
+				return nil, wErr
+			}
+			if cErr := tmpFile.Close(); cErr != nil {
+				_ = os.Remove(tmpPath)
+				return nil, cErr
+			}
+			if mErr := moveFile(tmpPath, targetPath); mErr != nil {
+				_ = os.Remove(tmpPath)
+				return nil, mErr
+			}
+		}
+	}
+
+	var widthPtr, heightPtr *int
+	if isRasterImage(mimeType) {
+		w, ht, thumbErr := h.inspectAndGenerateThumb(targetPath, hash, mimeType)
+		if w > 0 && ht > 0 {
+			widthPtr = &w
+			heightPtr = &ht
+		}
+		if thumbErr != nil {
+			log.Printf("assets: thumbnail generation skipped for %s (%s): %v", hash, mimeType, thumbErr)
+		}
+	}
+
+	now := time.Now().UnixMilli()
+	var wVal, hVal sql.NullInt64
+	if widthPtr != nil {
+		wVal = sql.NullInt64{Int64: int64(*widthPtr), Valid: true}
+	}
+	if heightPtr != nil {
+		hVal = sql.NullInt64{Int64: int64(*heightPtr), Valid: true}
+	}
+
+	_, err := h.db.Exec(`
+		INSERT INTO assets_meta (hash, orig_name, ext, mime_type, size, width, height, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(hash) DO UPDATE SET
+			orig_name = excluded.orig_name,
+			ext = excluded.ext,
+			mime_type = excluded.mime_type,
+			size = excluded.size,
+			width = COALESCE(excluded.width, assets_meta.width),
+			height = COALESCE(excluded.height, assets_meta.height)
+	`, hash, cleanName, ext, mimeType, int64(len(data)), wVal, hVal, now)
+	if err != nil {
+		return nil, fmt.Errorf("save asset metadata: %w", err)
+	}
+
+	resp := buildResponse(hash, cleanName, mimeType, int64(len(data)), widthPtr, heightPtr)
+	return &resp, nil
+}
+
+// ReadOriginal loads the lossless original bytes and metadata for a stored asset hash.
+func (h *Handler) ReadOriginal(hash string) (data []byte, origName string, ext string, mimeType string, err error) {
+	if !sha256HexRe.MatchString(hash) {
+		return nil, "", "", "", errors.New("invalid asset hash")
+	}
+	rec, ok := h.lookupAsset(hash)
+	if !ok {
+		return nil, "", "", "", os.ErrNotExist
+	}
+	origPath := h.originalPath(hash, rec.ext)
+	data, err = os.ReadFile(origPath)
+	if err != nil {
+		return nil, "", "", "", err
+	}
+	return data, rec.origName, rec.ext, rec.mimeType, nil
 }
 
 func (h *Handler) upload(c *gin.Context) {
