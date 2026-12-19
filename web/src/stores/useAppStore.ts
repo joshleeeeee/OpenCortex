@@ -1,0 +1,313 @@
+import { create } from 'zustand';
+import {
+  applyLanguageToDocument,
+  type LanguageMode,
+  type ResolvedLanguage,
+  resolveLanguage,
+} from '../i18n';
+import {
+  applyPresetToDocument,
+  DARK_PRESETS,
+  type DarkPresetId,
+  getThemePreset,
+  LIGHT_PRESETS,
+  type LightPresetId,
+  type ThemePresetId,
+} from '../themes/presets';
+
+export type AppTab = 'notes' | 'mindmap' | 'todo';
+export type ConnectionStatus = 'checking' | 'connected' | 'offline';
+export type ThemeMode = 'light' | 'dark' | 'system';
+export type ResolvedTheme = 'light' | 'dark';
+export type EditorMode = 'live' | 'source';
+export type EditorFontSize = 14 | 15 | 16 | 17;
+export type EditorWidth = 'standard' | 'wide' | 'full';
+export type RightPanel = 'none' | 'outline' | 'cheatsheet';
+
+const STORAGE_SERVER_URL = 'opencortex.serverUrl';
+const STORAGE_AUTH_TOKEN = 'opencortex.authToken';
+const STORAGE_THEME = 'opencortex.theme';
+const STORAGE_LIGHT_PRESET = 'opencortex.lightPreset';
+const STORAGE_DARK_PRESET = 'opencortex.darkPreset';
+const STORAGE_EDITOR_MODE = 'opencortex.editorMode';
+const STORAGE_EDITOR_FONT_SIZE = 'opencortex.editorFontSize';
+const STORAGE_EDITOR_WIDTH = 'opencortex.editorWidth';
+const STORAGE_SIDEBAR_COLLAPSED = 'opencortex.notesSidebarCollapsed';
+const STORAGE_RIGHT_PANEL = 'opencortex.rightPanel';
+const STORAGE_SIDEBAR_WIDTH = 'opencortex.sidebarWidth';
+const STORAGE_RIGHT_PANEL_WIDTH = 'opencortex.rightPanelWidth';
+const STORAGE_LANGUAGE = 'opencortex.language';
+
+function readStorage(key: string): string {
+  try {
+    return localStorage.getItem(key) ?? '';
+  } catch {
+    return '';
+  }
+}
+
+function writeStorage(key: string, value: string): void {
+  try {
+    if (value) {
+      localStorage.setItem(key, value);
+    } else {
+      localStorage.removeItem(key);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function readLanguageMode(): LanguageMode {
+  const raw = readStorage(STORAGE_LANGUAGE);
+  return raw === 'zh-CN' || raw === 'en' || raw === 'system' ? raw : 'system';
+}
+
+function readThemeMode(): ThemeMode {
+  const raw = readStorage(STORAGE_THEME);
+  return raw === 'light' || raw === 'dark' || raw === 'system' ? raw : 'system';
+}
+
+function readLightPreset(): LightPresetId {
+  const raw = readStorage(STORAGE_LIGHT_PRESET);
+  return LIGHT_PRESETS.some((p) => p.id === raw) ? (raw as LightPresetId) : 'snow-minimal';
+}
+
+function readDarkPreset(): DarkPresetId {
+  const raw = readStorage(STORAGE_DARK_PRESET);
+  return DARK_PRESETS.some((p) => p.id === raw) ? (raw as DarkPresetId) : 'midnight-slate';
+}
+
+function readEditorMode(): EditorMode {
+  return readStorage(STORAGE_EDITOR_MODE) === 'source' ? 'source' : 'live';
+}
+
+function readEditorFontSize(): EditorFontSize {
+  const n = Number(readStorage(STORAGE_EDITOR_FONT_SIZE));
+  if (n === 14 || n === 15 || n === 16 || n === 17) return n;
+  return 15;
+}
+
+function readEditorWidth(): EditorWidth {
+  const raw = readStorage(STORAGE_EDITOR_WIDTH);
+  if (raw === 'standard' || raw === 'wide' || raw === 'full') return raw;
+  return 'standard';
+}
+
+function readSidebarCollapsed(): boolean {
+  return readStorage(STORAGE_SIDEBAR_COLLAPSED) === 'true';
+}
+
+function readRightPanel(): RightPanel {
+  const raw = readStorage(STORAGE_RIGHT_PANEL);
+  if (raw === 'outline' || raw === 'cheatsheet' || raw === 'none') return raw;
+  return 'none';
+}
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, Math.round(value)));
+}
+
+function readPanelWidth(key: string, fallback: number, min: number, max: number): number {
+  const n = Number(readStorage(key));
+  if (!Number.isFinite(n) || n <= 0) return fallback;
+  return clamp(n, min, max);
+}
+
+function resolvePolarity(mode: ThemeMode): ResolvedTheme {
+  if (mode === 'dark') return 'dark';
+  if (mode === 'light') return 'light';
+  if (typeof window !== 'undefined' && window.matchMedia) {
+    return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  }
+  return 'light';
+}
+
+const initialLanguage = readLanguageMode();
+const initialResolvedLanguage = resolveLanguage(initialLanguage);
+applyLanguageToDocument(initialResolvedLanguage);
+
+const initialTheme = readThemeMode();
+const initialLightPreset = readLightPreset();
+const initialDarkPreset = readDarkPreset();
+const initialResolved = resolvePolarity(initialTheme);
+const initialActivePresetId: ThemePresetId =
+  initialResolved === 'dark' ? initialDarkPreset : initialLightPreset;
+
+applyPresetToDocument(getThemePreset(initialActivePresetId));
+
+interface AppState {
+  activeTab: AppTab;
+  serverUrl: string;
+  authToken: string;
+  connectionStatus: ConnectionStatus;
+  language: LanguageMode;
+  resolvedLanguage: ResolvedLanguage;
+  theme: ThemeMode;
+  lightPreset: LightPresetId;
+  darkPreset: DarkPresetId;
+  resolvedTheme: ResolvedTheme;
+  activePresetId: ThemePresetId;
+  editorMode: EditorMode;
+  editorFontSize: EditorFontSize;
+  editorWidth: EditorWidth;
+  notesSidebarCollapsed: boolean;
+  rightPanel: RightPanel;
+  sidebarWidth: number;
+  rightPanelWidth: number;
+  setActiveTab: (tab: AppTab) => void;
+  setServerUrl: (url: string) => void;
+  setAuthToken: (token: string) => void;
+  setConnectionStatus: (status: ConnectionStatus) => void;
+  setLanguage: (mode: LanguageMode) => void;
+  toggleLanguage: () => void;
+  setTheme: (mode: ThemeMode) => void;
+  selectPreset: (id: ThemePresetId) => void;
+  toggleTheme: () => void;
+  setEditorMode: (mode: EditorMode) => void;
+  setEditorFontSize: (size: EditorFontSize) => void;
+  setEditorWidth: (width: EditorWidth) => void;
+  setNotesSidebarCollapsed: (collapsed: boolean) => void;
+  toggleNotesSidebar: () => void;
+  setRightPanel: (panel: RightPanel) => void;
+  toggleRightPanel: (panel: Exclude<RightPanel, 'none'>) => void;
+  setSidebarWidth: (width: number) => void;
+  setRightPanelWidth: (width: number) => void;
+}
+
+export const useAppStore = create<AppState>((set, get) => ({
+  activeTab: 'notes',
+  serverUrl: readStorage(STORAGE_SERVER_URL),
+  authToken: readStorage(STORAGE_AUTH_TOKEN),
+  connectionStatus: 'checking',
+  language: initialLanguage,
+  resolvedLanguage: initialResolvedLanguage,
+  theme: initialTheme,
+  lightPreset: initialLightPreset,
+  darkPreset: initialDarkPreset,
+  resolvedTheme: initialResolved,
+  activePresetId: initialActivePresetId,
+  editorMode: readEditorMode(),
+  editorFontSize: readEditorFontSize(),
+  editorWidth: readEditorWidth(),
+  notesSidebarCollapsed: readSidebarCollapsed(),
+  rightPanel: readRightPanel(),
+  sidebarWidth: readPanelWidth(STORAGE_SIDEBAR_WIDTH, 272, 200, 480),
+  rightPanelWidth: readPanelWidth(STORAGE_RIGHT_PANEL_WIDTH, 300, 220, 480),
+  setActiveTab: (activeTab) => set({ activeTab }),
+  setServerUrl: (serverUrl) => {
+    const trimmed = serverUrl.trim().replace(/\/+$/, '');
+    writeStorage(STORAGE_SERVER_URL, trimmed);
+    set({ serverUrl: trimmed });
+  },
+  setAuthToken: (authToken) => {
+    const trimmed = authToken.trim();
+    writeStorage(STORAGE_AUTH_TOKEN, trimmed);
+    set({ authToken: trimmed });
+  },
+  setConnectionStatus: (connectionStatus) => set({ connectionStatus }),
+  setLanguage: (mode) => {
+    writeStorage(STORAGE_LANGUAGE, mode);
+    const resolved = resolveLanguage(mode);
+    applyLanguageToDocument(resolved);
+    set({ language: mode, resolvedLanguage: resolved });
+  },
+  toggleLanguage: () => {
+    const next: LanguageMode = get().resolvedLanguage === 'zh-CN' ? 'en' : 'zh-CN';
+    get().setLanguage(next);
+  },
+  setTheme: (mode) => {
+    writeStorage(STORAGE_THEME, mode);
+    const resolved = resolvePolarity(mode);
+    const activePresetId: ThemePresetId =
+      resolved === 'dark' ? get().darkPreset : get().lightPreset;
+    applyPresetToDocument(getThemePreset(activePresetId));
+    set({ theme: mode, resolvedTheme: resolved, activePresetId });
+  },
+  selectPreset: (id) => {
+    const preset = getThemePreset(id);
+    if (preset.polarity === 'dark') {
+      writeStorage(STORAGE_DARK_PRESET, preset.id);
+      writeStorage(STORAGE_THEME, 'dark');
+      applyPresetToDocument(preset);
+      set({
+        darkPreset: preset.id as DarkPresetId,
+        theme: 'dark',
+        resolvedTheme: 'dark',
+        activePresetId: preset.id,
+      });
+    } else {
+      writeStorage(STORAGE_LIGHT_PRESET, preset.id);
+      writeStorage(STORAGE_THEME, 'light');
+      applyPresetToDocument(preset);
+      set({
+        lightPreset: preset.id as LightPresetId,
+        theme: 'light',
+        resolvedTheme: 'light',
+        activePresetId: preset.id,
+      });
+    }
+  },
+  toggleTheme: () => {
+    const next: ThemeMode = get().resolvedTheme === 'dark' ? 'light' : 'dark';
+    get().setTheme(next);
+  },
+  setEditorMode: (editorMode) => {
+    writeStorage(STORAGE_EDITOR_MODE, editorMode);
+    set({ editorMode });
+  },
+  setEditorFontSize: (editorFontSize) => {
+    writeStorage(STORAGE_EDITOR_FONT_SIZE, String(editorFontSize));
+    set({ editorFontSize });
+  },
+  setEditorWidth: (editorWidth) => {
+    writeStorage(STORAGE_EDITOR_WIDTH, editorWidth);
+    set({ editorWidth });
+  },
+  setNotesSidebarCollapsed: (notesSidebarCollapsed) => {
+    writeStorage(STORAGE_SIDEBAR_COLLAPSED, String(notesSidebarCollapsed));
+    set({ notesSidebarCollapsed });
+  },
+  toggleNotesSidebar: () => {
+    const next = !get().notesSidebarCollapsed;
+    writeStorage(STORAGE_SIDEBAR_COLLAPSED, String(next));
+    set({ notesSidebarCollapsed: next });
+  },
+  setRightPanel: (rightPanel) => {
+    writeStorage(STORAGE_RIGHT_PANEL, rightPanel);
+    set({ rightPanel });
+  },
+  toggleRightPanel: (panel) => {
+    const next: RightPanel = get().rightPanel === panel ? 'none' : panel;
+    writeStorage(STORAGE_RIGHT_PANEL, next);
+    set({ rightPanel: next });
+  },
+  setSidebarWidth: (width) => {
+    const clamped = clamp(width, 200, 480);
+    writeStorage(STORAGE_SIDEBAR_WIDTH, String(clamped));
+    set({ sidebarWidth: clamped });
+  },
+  setRightPanelWidth: (width) => {
+    const clamped = clamp(width, 220, 480);
+    writeStorage(STORAGE_RIGHT_PANEL_WIDTH, String(clamped));
+    set({ rightPanelWidth: clamped });
+  },
+}));
+
+// Keep document theme synced with OS preference when mode === 'system'.
+if (typeof window !== 'undefined' && window.matchMedia) {
+  const mq = window.matchMedia('(prefers-color-scheme: dark)');
+  const onChange = () => {
+    const st = useAppStore.getState();
+    if (st.theme === 'system') {
+      const resolved: ResolvedTheme = mq.matches ? 'dark' : 'light';
+      const activePresetId: ThemePresetId =
+        resolved === 'dark' ? st.darkPreset : st.lightPreset;
+      applyPresetToDocument(getThemePreset(activePresetId));
+      useAppStore.setState({ resolvedTheme: resolved, activePresetId });
+    }
+  };
+  if (typeof mq.addEventListener === 'function') {
+    mq.addEventListener('change', onChange);
+  }
+}

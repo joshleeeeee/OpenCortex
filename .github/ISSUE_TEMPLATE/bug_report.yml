@@ -1,0 +1,43 @@
+name: Bug Report
+description: Report a bug or unexpected behavior in OpenCortex.
+labels: ["bug"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: Description
+      description: Clearly describe what happened.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce
+      placeholder: |
+        1. Open ...
+        2. Click ...
+        3. See error
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Affected Area
+      options:
+        - Markdown Notes
+        - Mind Map / Lossless Images / XMind
+        - Calendar & TODO
+        - Android App / Reminders / Widget
+        - Go Server / Storage / API
+        - Build / Docker
+    validations:
+      required: true
+
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: OS, browser or Android version, and connection mode (localhost / LAN / Tailscale).
+      placeholder: Windows 11, Chrome 130, Android 14 (Tailscale)

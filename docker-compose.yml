@@ -1,0 +1,16 @@
+services:
+  opencortex:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: opencortex
+    restart: unless-stopped
+    ports:
+      - "8090:8090"
+    environment:
+      - OPENCORTEX_PORT=8090
+      - OPENCORTEX_VAULT_DIR=/data/vault
+      # Set a strong token when exposing beyond localhost:
+      - OPENCORTEX_TOKEN=${OPENCORTEX_TOKEN:-}
+    volumes:
+      - ./vault:/data/vault

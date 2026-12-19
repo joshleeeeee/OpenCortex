@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, viewport-fit=cover"
+    />
+    <title>OpenCortex</title>
+    <script>
+      (function () {
+        try {
+          var mode = localStorage.getItem('opencortex.theme') || 'system';
+          var prefersDark =
+            window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+          var isDark = mode === 'dark' || (mode === 'system' && prefersDark);
+          var lightPreset = localStorage.getItem('opencortex.lightPreset') || 'snow-minimal';
+          var darkPreset = localStorage.getItem('opencortex.darkPreset') || 'midnight-slate';
+          var presetId = isDark ? darkPreset : lightPreset;
+          var bgMap = {
+            'snow-minimal': '#ffffff',
+            'paper-warm': '#faf6ef',
+            'mint-mist': '#f4faf8',
+            'midnight-slate': '#0f172a',
+            'tokyo-night': '#1a1b26',
+            'catppuccin-mocha': '#1e1e2e',
+            'forest-noir': '#111916',
+            'nord-frost': '#2e3440',
+          };
+          var root = document.documentElement;
+          var langMode = localStorage.getItem('opencortex.language') || 'system';
+          var resolvedLang =
+            langMode === 'zh-CN' || langMode === 'en'
+              ? langMode
+              : ((navigator.language || '').toLowerCase().indexOf('zh') === 0 ? 'zh-CN' : 'en');
+          root.lang = resolvedLang;
+          root.classList.toggle('dark', isDark);
+          root.setAttribute('data-theme', presetId);
+          root.style.colorScheme = isDark ? 'dark' : 'light';
+          if (bgMap[presetId]) {
+            root.style.backgroundColor = bgMap[presetId];
+          }
+        } catch (e) {}
+      })();
+    </script>
+    <script type="module" crossorigin src="/assets/index-Dy6UqQ3X.js"></script>
+    <link rel="stylesheet" crossorigin href="/assets/index-BxFfSS53.css">
+  </head>
+  <body class="bg-oc-bg text-oc-text antialiased">
+    <div id="root"></div>
+  </body>
+</html>
