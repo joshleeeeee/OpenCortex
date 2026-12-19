@@ -1,18 +1,25 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  ArrowDownAZ,
   ChevronDown,
   ChevronRight,
+  Clock,
+  Copy,
+  Download,
   FilePlus,
   FileText,
   Folder,
   FolderInput,
   FolderOpen,
   FolderPlus,
+  Link2,
   Pencil,
   RefreshCw,
   Trash2,
+  UnfoldHorizontal,
   X,
 } from 'lucide-react';
+import { ContextMenu, type ContextMenuEntry } from '../../components/ContextMenu';
 import type { NoteTreeNode, TreeSortMode } from '../../services/notesApi';
 import { useI18n } from '../../i18n';
 
@@ -28,6 +35,8 @@ interface FileTreeProps {
   onRename: (node: NoteTreeNode, newName: string) => Promise<void>;
   onMove: (node: NoteTreeNode, targetFolder: string) => Promise<void>;
   onDelete: (node: NoteTreeNode) => Promise<void>;
+  onDuplicate?: (node: NoteTreeNode) => Promise<void>;
+  onExportFile?: (node: NoteTreeNode) => Promise<void>;
 }
 
 function collectFolders(nodes: NoteTreeNode[], acc: string[] = []): string[] {
@@ -59,9 +68,16 @@ export function FileTree({
   onRename,
   onMove,
   onDelete,
+  onDuplicate,
+  onExportFile,
 }: FileTreeProps) {
   const { messages, t } = useI18n();
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
+  const [contextMenu, setContextMenu] = useState<{
+    x: number;
+    y: number;
+    target: NoteTreeNode | null;
+  } | null>(null);
   const [createDialog, setCreateDialog] = useState<{
     parent: string;
     type: 'file' | 'folder';
@@ -198,10 +214,189 @@ export function FileTree({
     }
   };
 
+  const copyPathToClipboard = (path: string) => {
+    void navigator.clipboard?.writeText(path).catch(() => undefined);
+  };
+
+  const contextMenuEntries = useMemo<ContextMenuEntry[]>(() => {
+    if (!contextMenu) return [];
+    const cm = messages.contextMenu;
+    const target = contextMenu.target;
+
+    if (!target) {
+      const entries: ContextMenuEntry[] = [
+        {
+          id: 'blank-new-note',
+          label: cm.newNote,
+          icon: FilePlus,
+          onSelect: () => openCreate('', 'file'),
+        },
+        {
+          id: 'blank-new-folder',
+          label: cm.newFolder,
+          icon: FolderPlus,
+          onSelect: () => openCreate('', 'folder'),
+        },
+        { type: 'separator', id: 'blank-sep-1' },
+        {
+          id: 'blank-expand-all',
+          label: cm.expandAll,
+          icon: FolderOpen,
+          disabled: allFolders.length === 0,
+          onSelect: () => setExpanded(new Set(allFolders)),
+        },
+        {
+          id: 'blank-collapse-all',
+          label: cm.collapseAll,
+          icon: UnfoldHorizontal,
+          disabled: expanded.size === 0,
+          onSelect: () => setExpanded(new Set()),
+        },
+        { type: 'separator', id: 'blank-sep-2' },
+        {
+          id: 'blank-sort',
+          label: sortMode === 'name' ? cm.sortByMtime : cm.sortByName,
+          icon: sortMode === 'name' ? Clock : ArrowDownAZ,
+          onSelect: () => onSortChange(sortMode === 'name' ? 'mtime' : 'name'),
+        },
+      ];
+      if (onRefresh) {
+        entries.push({
+          id: 'blank-refresh',
+          label: cm.refreshReindex,
+          icon: RefreshCw,
+          onSelect: onRefresh,
+        });
+      }
+      return entries;
+    }
+
+    if (target.type === 'folder') {
+      const isExp = expanded.has(target.path);
+      return [
+        {
+          id: 'folder-new-note',
+          label: cm.newNote,
+          icon: FilePlus,
+          onSelect: () => openCreate(target.path, 'file'),
+        },
+        {
+          id: 'folder-new-sub',
+          label: cm.newSubfolder,
+          icon: FolderPlus,
+          onSelect: () => openCreate(target.path, 'folder'),
+        },
+        { type: 'separator', id: 'folder-sep-1' },
+        {
+          id: 'folder-toggle',
+          label: isExp ? cm.collapseFolder : cm.expandFolder,
+          icon: isExp ? Folder : FolderOpen,
+          onSelect: () => toggleFolder(target.path),
+        },
+        {
+          id: 'folder-rename',
+          label: cm.rename,
+          icon: Pencil,
+          onSelect: () => openRename(target),
+        },
+        {
+          id: 'folder-move',
+          label: cm.moveTo,
+          icon: FolderInput,
+          onSelect: () => openMove(target),
+        },
+        {
+          id: 'folder-copy-path',
+          label: cm.copyPath,
+          icon: Link2,
+          onSelect: () => copyPathToClipboard(target.path),
+        },
+        { type: 'separator', id: 'folder-sep-2' },
+        {
+          id: 'folder-delete',
+          label: cm.deleteFolder,
+          icon: Trash2,
+          danger: true,
+          onSelect: () => setDeleteTarget(target),
+        },
+      ];
+    }
+
+    // File node
+    const fileEntries: ContextMenuEntry[] = [
+      {
+        id: 'file-open',
+        label: cm.openNote,
+        icon: FileText,
+        onSelect: () => onSelectFile(target.path),
+      },
+      { type: 'separator', id: 'file-sep-1' },
+      {
+        id: 'file-rename',
+        label: cm.rename,
+        icon: Pencil,
+        onSelect: () => openRename(target),
+      },
+    ];
+    if (onDuplicate) {
+      fileEntries.push({
+        id: 'file-duplicate',
+        label: cm.duplicate,
+        icon: Copy,
+        onSelect: () => void onDuplicate(target),
+      });
+    }
+    fileEntries.push(
+      {
+        id: 'file-move',
+        label: cm.moveTo,
+        icon: FolderInput,
+        onSelect: () => openMove(target),
+      },
+      {
+        id: 'file-copy-path',
+        label: cm.copyPath,
+        icon: Link2,
+        onSelect: () => copyPathToClipboard(target.path),
+      }
+    );
+    if (onExportFile) {
+      fileEntries.push({
+        id: 'file-export',
+        label: cm.exportMd,
+        icon: Download,
+        onSelect: () => void onExportFile(target),
+      });
+    }
+    fileEntries.push(
+      { type: 'separator', id: 'file-sep-2' },
+      {
+        id: 'file-delete',
+        label: cm.delete,
+        icon: Trash2,
+        danger: true,
+        onSelect: () => setDeleteTarget(target),
+      }
+    );
+    return fileEntries;
+  }, [
+    contextMenu,
+    messages.contextMenu,
+    allFolders,
+    expanded,
+    sortMode,
+    onRefresh,
+    onSortChange,
+    onSelectFile,
+    onDuplicate,
+    onExportFile,
+  ]);
+
   const renderNode = (node: NoteTreeNode, depth: number) => {
     const isFolder = node.type === 'folder';
     const isExpanded = expanded.has(node.path);
     const isActive = !isFolder && activePath === node.path;
+    const isContextTarget = contextMenu?.target?.path === node.path;
     const isDragging = draggingNode?.path === node.path;
     const isDropOver = isFolder && dropTargetPath === node.path;
     const displayName = isFolder ? node.name : node.name.replace(/\.md$/i, '');
@@ -210,6 +405,12 @@ export function FileTree({
       <div key={node.path}>
         <div
           draggable
+          onContextMenu={(e) => {
+            if (e.shiftKey) return;
+            e.preventDefault();
+            e.stopPropagation();
+            setContextMenu({ x: e.clientX, y: e.clientY, target: node });
+          }}
           onDragStart={(e) => {
             e.stopPropagation();
             setDraggingNode(node);
@@ -245,9 +446,11 @@ export function FileTree({
           className={`group flex items-center gap-1 rounded-lg pr-1 text-[13px] transition ${
             isDropOver
               ? 'bg-oc-accent/20 text-oc-accent ring-1 ring-oc-accent'
-              : isActive
-                ? 'bg-oc-accent/15 text-oc-accent font-medium'
-                : 'text-oc-text hover:bg-oc-elevated'
+              : isContextTarget
+                ? 'bg-oc-elevated text-oc-text ring-1 ring-oc-accent/60'
+                : isActive
+                  ? 'bg-oc-accent/15 text-oc-accent font-medium'
+                  : 'text-oc-text hover:bg-oc-elevated'
           } ${isDragging ? 'opacity-45' : ''}`}
           style={{ paddingLeft: `${8 + depth * 14}px` }}
         >
@@ -397,8 +600,13 @@ export function FileTree({
         </div>
       </div>
 
-      {/* Scrollable Tree (also acts as root drop zone for drag-and-drop move) */}
+      {/* Scrollable Tree (also acts as root drop zone & blank-area context menu) */}
       <div
+        onContextMenu={(e) => {
+          if (e.shiftKey) return;
+          e.preventDefault();
+          setContextMenu({ x: e.clientX, y: e.clientY, target: null });
+        }}
         onDragOver={(e) => {
           if (!canDropInto(draggingNode, '')) return;
           e.preventDefault();
@@ -617,6 +825,15 @@ export function FileTree({
           </form>
         </div>
       )}
+
+      {/* Custom Sidebar Tree Context Menu */}
+      <ContextMenu
+        open={Boolean(contextMenu)}
+        x={contextMenu?.x ?? 0}
+        y={contextMenu?.y ?? 0}
+        entries={contextMenuEntries}
+        onClose={() => setContextMenu(null)}
+      />
 
       {/* Delete Confirm Modal */}
       {deleteTarget && (

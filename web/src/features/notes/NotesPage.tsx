@@ -311,6 +311,49 @@ export function NotesPage() {
     }
   };
 
+  const fileExistsInTree = (nodes: NoteTreeNode[], targetPath: string): boolean => {
+    for (const n of nodes) {
+      if (n.path.toLowerCase() === targetPath.toLowerCase()) return true;
+      if (n.children && fileExistsInTree(n.children, targetPath)) return true;
+    }
+    return false;
+  };
+
+  const handleDuplicate = async (node: NoteTreeNode) => {
+    if (node.type !== 'file') return;
+    const file = await fetchNoteFile(node.path);
+    const parent = parentDirOf(node.path);
+    const base = node.name.replace(/\.md$/i, '');
+    const suffix = messages.contextMenu.duplicateSuffix;
+
+    let candidateName = `${base} ${suffix}.md`;
+    let candidatePath = parent ? `${parent}/${candidateName}` : candidateName;
+    let counter = 2;
+    while (fileExistsInTree(tree, candidatePath)) {
+      candidateName = `${base} ${suffix} ${counter}.md`;
+      candidatePath = parent ? `${parent}/${candidateName}` : candidateName;
+      counter++;
+    }
+
+    const created = await createNoteEntry(candidatePath, 'file', file.content);
+    await refreshTree(sortMode);
+    await openNote(created.path);
+  };
+
+  const handleExportFile = async (node: NoteTreeNode) => {
+    if (node.type !== 'file') return;
+    const file = await fetchNoteFile(node.path);
+    const blob = new Blob([file.content], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = node.name.endsWith('.md') ? node.name : `${node.name}.md`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
+
   const isSearching = searchQuery.trim().length > 0;
 
   return (
@@ -427,6 +470,8 @@ export function NotesPage() {
               onRename={handleRename}
               onMove={handleMove}
               onDelete={handleDelete}
+              onDuplicate={handleDuplicate}
+              onExportFile={handleExportFile}
             />
           )}
         </div>

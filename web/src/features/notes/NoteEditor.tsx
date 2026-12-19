@@ -3,7 +3,7 @@ import { closeBrackets, closeBracketsKeymap } from '@codemirror/autocomplete';
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
 import { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
 import { deleteMarkupBackward, markdown, markdownLanguage } from '@codemirror/lang-markdown';
-import { highlightSelectionMatches, search, searchKeymap } from '@codemirror/search';
+import { highlightSelectionMatches, openSearchPanel, search, searchKeymap } from '@codemirror/search';
 import { Compartment, EditorState, Prec } from '@codemirror/state';
 import {
   EditorView,
@@ -17,28 +17,48 @@ import { tags as t } from '@lezer/highlight';
 import {
   Bold,
   BookOpen,
+  CalendarDays,
   Check,
   CheckSquare,
+  ClipboardPaste,
   Code,
   Code2,
   Copy,
   Download,
   Eye,
+  Film,
+  GitBranch,
+  Heading1,
   Heading2,
+  Heading3,
   ImagePlus,
   Italic,
+  Link2,
+  List,
+  ListOrdered,
   ListTree,
   Loader2,
+  Maximize2,
   Menu,
+  Minus,
   PanelLeftClose,
   PanelLeftOpen,
+  Pilcrow,
+  PlusSquare,
   Quote,
+  RemoveFormatting,
   Save,
+  Scissors,
+  Search,
   SquareCode,
+  Strikethrough,
   Table2,
+  TextSelect,
+  Type,
   UploadCloud,
 } from 'lucide-react';
 import { uploadAsset } from '../../services/notesApi';
+import { ContextMenu, type ContextMenuEntry } from '../../components/ContextMenu';
 import { ResizeHandle } from '../../components/ResizeHandle';
 import { getMessages, type ResolvedLanguage, useI18n } from '../../i18n';
 import {
@@ -411,6 +431,12 @@ export function NoteEditor({
   const [isRenamingTitle, setIsRenamingTitle] = useState(false);
   const [renameDraft, setRenameDraft] = useState('');
   const [renameSubmitting, setRenameSubmitting] = useState(false);
+  const [contextMenu, setContextMenu] = useState<{
+    x: number;
+    y: number;
+    hasSelection: boolean;
+    clickedImage?: { src: string; alt: string };
+  } | null>(null);
 
   const headings = useMemo(() => extractHeadings(docText), [docText]);
 
@@ -656,6 +682,382 @@ export function NoteEditor({
     });
     view.focus();
   };
+
+  const replaceLinePrefix = (prefix: string) => {
+    const view = viewRef.current;
+    if (!view) return;
+    const { from } = view.state.selection.main;
+    const line = view.state.doc.lineAt(from);
+    const existingMatch = line.text.match(/^(#{1,6}\s+|-\s+\[[ xX]\]\s+|[-*+]\s+|\d+\.\s+|>\s?)/);
+    const existingLen = existingMatch ? existingMatch[0].length : 0;
+    const same = existingMatch?.[0] === prefix;
+    view.dispatch({
+      changes: {
+        from: line.from,
+        to: line.from + existingLen,
+        insert: same ? '' : prefix,
+      },
+    });
+    view.focus();
+  };
+
+  const clearSelectionFormatting = (view: EditorView) => {
+    const { from, to } = view.state.selection.main;
+    if (from >= to) return;
+    const selected = view.state.sliceDoc(from, to);
+    const stripped = selected
+      .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+      .replace(/\*\*([^*]+)\*\*/g, '$1')
+      .replace(/__([^_]+)__/g, '$1')
+      .replace(/~~([^~]+)~~/g, '$1')
+      .replace(/`([^`]+)`/g, '$1')
+      .replace(/(?<!\*)\*([^*\s][^*]*?)\*(?!\*)/g, '$1')
+      .replace(/(?<!_)_([^_\s][^_]*?)_(?!_)/g, '$1');
+    if (stripped === selected) return;
+    view.dispatch({
+      changes: { from, to, insert: stripped },
+      selection: { anchor: from, head: from + stripped.length },
+    });
+    view.focus();
+  };
+
+  const wrapAsLink = (view: EditorView) => {
+    const { from, to } = view.state.selection.main;
+    const selected = view.state.sliceDoc(from, to);
+    if (selected) {
+      const insert = `[${selected}](https://)`;
+      view.dispatch({
+        changes: { from, to, insert },
+        selection: { anchor: from + selected.length + 3, head: from + insert.length - 1 },
+      });
+    } else {
+      const insert = '[](https://)';
+      view.dispatch({
+        changes: { from, to, insert },
+        selection: { anchor: from + 1 },
+      });
+    }
+    view.focus();
+  };
+
+  const handleEditorContextMenu = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (e.shiftKey) return; // Allow Shift + Right-Click to open native browser menu
+    const view = viewRef.current;
+    if (!view) return;
+    e.preventDefault();
+    e.stopPropagation();
+    closeSlashMenu();
+
+    const targetEl = e.target as HTMLElement | null;
+    const imgEl = targetEl?.closest('.oc-cm-image') as HTMLImageElement | null;
+    const clickedImage = imgEl ? { src: imgEl.currentSrc || imgEl.src, alt: imgEl.alt || '' } : undefined;
+
+    const main = view.state.selection.main;
+    const hitPos = view.posAtCoords({ x: e.clientX, y: e.clientY });
+    let hasSelection = !main.empty;
+
+    if (hitPos !== null) {
+      const insideSelection = !main.empty && hitPos >= main.from && hitPos <= main.to;
+      if (!insideSelection && !clickedImage) {
+        view.dispatch({ selection: { anchor: hitPos } });
+        hasSelection = false;
+      }
+    }
+
+    setContextMenu({
+      x: e.clientX,
+      y: e.clientY,
+      hasSelection,
+      clickedImage,
+    });
+  };
+
+  const editorContextEntries = useMemo<ContextMenuEntry[]>(() => {
+    if (!contextMenu) return [];
+    const cm = messages.contextMenu;
+    const view = viewRef.current;
+    const hasSel = contextMenu.hasSelection;
+
+    const items: ContextMenuEntry[] = [];
+
+    if (contextMenu.clickedImage) {
+      const img = contextMenu.clickedImage;
+      items.push(
+        {
+          id: 'view-original',
+          label: cm.viewOriginalImage,
+          icon: Maximize2,
+          onSelect: () => onOpenImageRef.current(img.src, img.alt),
+        },
+        { type: 'separator', id: 'sep-img' }
+      );
+    }
+
+    items.push(
+      {
+        id: 'cut',
+        label: cm.cut,
+        icon: Scissors,
+        shortcut: 'Ctrl+X',
+        disabled: !hasSel,
+        onSelect: () => {
+          if (!view) return;
+          const { from, to } = view.state.selection.main;
+          if (from >= to) return;
+          const text = view.state.sliceDoc(from, to);
+          void navigator.clipboard?.writeText(text).catch(() => undefined);
+          view.dispatch({ changes: { from, to, insert: '' }, selection: { anchor: from } });
+          view.focus();
+        },
+      },
+      {
+        id: 'copy',
+        label: cm.copy,
+        icon: Copy,
+        shortcut: 'Ctrl+C',
+        disabled: !hasSel,
+        onSelect: () => {
+          if (!view) return;
+          const { from, to } = view.state.selection.main;
+          if (from >= to) return;
+          const text = view.state.sliceDoc(from, to);
+          void navigator.clipboard?.writeText(text).catch(() => undefined);
+          view.focus();
+        },
+      },
+      {
+        id: 'paste',
+        label: cm.paste,
+        icon: ClipboardPaste,
+        shortcut: 'Ctrl+V',
+        onSelect: () => {
+          if (!view) return;
+          void (async () => {
+            try {
+              if (navigator.clipboard?.read) {
+                const clipItems = await navigator.clipboard.read();
+                const files: File[] = [];
+                for (const ci of clipItems) {
+                  for (const type of ci.types) {
+                    if (type.startsWith('image/') || type.startsWith('video/')) {
+                      const blob = await ci.getType(type);
+                      const ext = type.split('/')[1]?.split('+')[0] || 'png';
+                      files.push(new File([blob], `pasted.${ext}`, { type }));
+                    }
+                  }
+                }
+                if (files.length > 0) {
+                  await insertMediaFiles(files);
+                  return;
+                }
+              }
+              if (navigator.clipboard?.readText) {
+                const text = await navigator.clipboard.readText();
+                if (text) {
+                  const { from, to } = view.state.selection.main;
+                  view.dispatch({
+                    changes: { from, to, insert: text },
+                    selection: { anchor: from + text.length },
+                  });
+                  view.focus();
+                }
+              } else {
+                setUploadError(cm.pasteUnavailable);
+              }
+            } catch {
+              setUploadError(cm.pasteUnavailable);
+            }
+          })();
+        },
+      },
+      {
+        id: 'select-all',
+        label: cm.selectAll,
+        icon: TextSelect,
+        shortcut: 'Ctrl+A',
+        onSelect: () => {
+          if (!view) return;
+          view.dispatch({ selection: { anchor: 0, head: view.state.doc.length } });
+          view.focus();
+        },
+      },
+      { type: 'separator', id: 'sep-1' },
+      {
+        id: 'format',
+        label: cm.format,
+        icon: Type,
+        submenu: [
+          {
+            id: 'fmt-bold',
+            label: cm.bold,
+            icon: Bold,
+            shortcut: 'Ctrl+B',
+            onSelect: () =>
+              view && toggleInlineMarker(view, '**', messages.editor.toolbarBoldFallback),
+          },
+          {
+            id: 'fmt-italic',
+            label: cm.italic,
+            icon: Italic,
+            shortcut: 'Ctrl+I',
+            onSelect: () =>
+              view && toggleInlineMarker(view, '*', messages.editor.toolbarItalicFallback),
+          },
+          {
+            id: 'fmt-code',
+            label: cm.inlineCode,
+            icon: Code,
+            shortcut: 'Ctrl+E',
+            onSelect: () => view && toggleInlineMarker(view, '`', 'code'),
+          },
+          {
+            id: 'fmt-strike',
+            label: cm.strikethrough,
+            icon: Strikethrough,
+            onSelect: () => view && toggleInlineMarker(view, '~~'),
+          },
+          {
+            id: 'fmt-link',
+            label: cm.link,
+            icon: Link2,
+            onSelect: () => view && wrapAsLink(view),
+          },
+          { type: 'separator', id: 'sep-fmt' },
+          {
+            id: 'fmt-clear',
+            label: cm.clearFormat,
+            icon: RemoveFormatting,
+            disabled: !hasSel,
+            onSelect: () => view && clearSelectionFormatting(view),
+          },
+        ],
+      },
+      {
+        id: 'paragraph',
+        label: cm.paragraph,
+        icon: Pilcrow,
+        submenu: [
+          { id: 'p-h1', label: cm.h1, icon: Heading1, onSelect: () => replaceLinePrefix('# ') },
+          { id: 'p-h2', label: cm.h2, icon: Heading2, onSelect: () => replaceLinePrefix('## ') },
+          { id: 'p-h3', label: cm.h3, icon: Heading3, onSelect: () => replaceLinePrefix('### ') },
+          { type: 'separator', id: 'sep-p' },
+          { id: 'p-ul', label: cm.bulletList, icon: List, onSelect: () => replaceLinePrefix('- ') },
+          {
+            id: 'p-ol',
+            label: cm.orderedList,
+            icon: ListOrdered,
+            onSelect: () => replaceLinePrefix('1. '),
+          },
+          {
+            id: 'p-task',
+            label: cm.taskList,
+            icon: CheckSquare,
+            onSelect: () => replaceLinePrefix('- [ ] '),
+          },
+          {
+            id: 'p-quote',
+            label: cm.blockquote,
+            icon: Quote,
+            onSelect: () => replaceLinePrefix('> '),
+          },
+        ],
+      },
+      {
+        id: 'insert',
+        label: cm.insert,
+        icon: PlusSquare,
+        submenu: [
+          {
+            id: 'ins-image',
+            label: cm.uploadImage,
+            icon: ImagePlus,
+            onSelect: () => imageInputRef.current?.click(),
+          },
+          {
+            id: 'ins-video',
+            label: cm.uploadVideo,
+            icon: Film,
+            onSelect: () => videoInputRef.current?.click(),
+          },
+          { type: 'separator', id: 'sep-ins' },
+          {
+            id: 'ins-code',
+            label: cm.codeBlock,
+            icon: SquareCode,
+            onSelect: () => insertSnippet('\n```\n\n```\n', 5),
+          },
+          {
+            id: 'ins-mermaid',
+            label: cm.mermaid,
+            icon: GitBranch,
+            onSelect: () => insertSnippet(`\n${messages.slash.mermaidSnippet}\n`),
+          },
+          {
+            id: 'ins-table',
+            label: cm.table,
+            icon: Table2,
+            onSelect: () => insertSnippet(messages.editor.tableSnippet),
+          },
+          {
+            id: 'ins-hr',
+            label: cm.divider,
+            icon: Minus,
+            onSelect: () => insertSnippet('\n---\n'),
+          },
+          {
+            id: 'ins-date',
+            label: cm.todayDate,
+            icon: CalendarDays,
+            onSelect: () => insertSnippet(formatLocalDate()),
+          },
+        ],
+      },
+      { type: 'separator', id: 'sep-2' },
+      {
+        id: 'find-replace',
+        label: cm.findReplace,
+        icon: Search,
+        shortcut: 'Ctrl+F',
+        onSelect: () => {
+          if (!view) return;
+          openSearchPanel(view);
+        },
+      },
+      {
+        id: 'toggle-mode',
+        label: editorMode === 'live' ? cm.switchToSource : cm.switchToLive,
+        icon: editorMode === 'live' ? Code2 : Eye,
+        shortcut: 'Ctrl+Shift+M',
+        onSelect: toggleEditorMode,
+      },
+      { type: 'separator', id: 'sep-3' },
+      {
+        id: 'copy-all',
+        label: cm.copyAll,
+        icon: Copy,
+        onSelect: () => void handleCopyAll(),
+      },
+      {
+        id: 'export-md',
+        label: cm.exportMd,
+        icon: Download,
+        onSelect: () => handleExportMd(),
+      },
+      {
+        id: 'save-now',
+        label: cm.saveNow,
+        icon: Save,
+        shortcut: 'Ctrl+S',
+        onSelect: () => {
+          if (view) {
+            void flushSave(currentPathRef.current, view.state.doc.toString());
+          }
+        },
+      }
+    );
+
+    return items;
+  }, [contextMenu, messages, editorMode]);
 
   // Global Ctrl+Shift+M / Cmd+Shift+M toggles Live Preview <-> Source mode; Escape closes right panel
   useEffect(() => {
@@ -1523,7 +1925,11 @@ export function NoteEditor({
 
       {/* CodeMirror 6 Mount Point + Resizable Right Panel (Outline or Cheatsheet) */}
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
-        <div ref={hostRef} className="min-h-0 min-w-0 flex-1 overflow-hidden" />
+        <div
+          ref={hostRef}
+          onContextMenu={handleEditorContextMenu}
+          className="min-h-0 min-w-0 flex-1 overflow-hidden"
+        />
         {rightPanel !== 'none' && (
           <ResizeHandle
             direction="right"
@@ -1594,6 +2000,15 @@ export function NoteEditor({
           onSelect={executeSlashCommand}
         />
       )}
+
+      {/* Custom Editor Context Menu */}
+      <ContextMenu
+        open={Boolean(contextMenu)}
+        x={contextMenu?.x ?? 0}
+        y={contextMenu?.y ?? 0}
+        entries={editorContextEntries}
+        onClose={() => setContextMenu(null)}
+      />
 
       {/* Drag-and-drop Media Overlay */}
       {isDraggingMedia && (
