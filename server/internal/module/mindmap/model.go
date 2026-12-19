@@ -23,6 +23,17 @@ type MindMapDoc struct {
 	Sheets        []MindMapSheet `json:"sheets"`
 }
 
+// SheetTheme stores optional per-sheet visual theme settings decoupled from the global app theme.
+type SheetTheme struct {
+	Preset    string   `json:"preset,omitempty"`
+	CanvasBg  string   `json:"canvasBg,omitempty"`
+	RootFill  string   `json:"rootFill,omitempty"`
+	LineColor string   `json:"lineColor,omitempty"`
+	ShowGrid  *bool    `json:"showGrid,omitempty"`
+	NodeStyle string   `json:"nodeStyle,omitempty"` // "" | "auto" | "boxed" | "borderless"
+	Palette   []string `json:"palette,omitempty"`
+}
+
 // MindMapSheet corresponds 1-to-1 to an XMind sheet (canvas).
 type MindMapSheet struct {
 	ID              string         `json:"id"`
@@ -30,6 +41,7 @@ type MindMapSheet struct {
 	Layout          string         `json:"layout"`
 	BranchShape     string         `json:"branchShape,omitempty"`
 	RainbowBranches *bool          `json:"rainbowBranches,omitempty"`
+	Theme           *SheetTheme    `json:"theme,omitempty"`
 	RootTopic       TopicNode      `json:"rootTopic"`
 	XMindRaw        map[string]any `json:"xmindRaw,omitempty"`
 }
@@ -47,6 +59,7 @@ type TopicNode struct {
 	ID        string         `json:"id"`
 	Title     string         `json:"title"`
 	RichTitle []TopicTextRun `json:"richTitle,omitempty"`
+	Equation  string         `json:"equation,omitempty"`
 	Side      string         `json:"side,omitempty"`
 	Notes     string         `json:"notes,omitempty"`
 	Labels    []string       `json:"labels,omitempty"`
@@ -77,6 +90,7 @@ type TopicStyle struct {
 	FontSize    int    `json:"fontSize,omitempty"`
 	Width       int    `json:"width,omitempty"`
 	BranchShape string `json:"branchShape,omitempty"`
+	TextAlign   string `json:"textAlign,omitempty"`
 }
 
 func newID() string {

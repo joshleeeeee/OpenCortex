@@ -525,3 +525,150 @@ func TestXMindBranchShapeRoundTrip(t *testing.T) {
 		}
 	}
 }
+
+func TestMindMapSheetThemePersistenceAndXMindExport(t *testing.T) {
+	r, _ := setupMindMapRouter(t)
+	showGrid := false
+	doc := mindmap.NewDefaultDoc("Theme Test")
+	doc.Sheets[0].Theme = &mindmap.SheetTheme{
+		Preset:    "midnight-neon",
+		CanvasBg:  "#101828",
+		RootFill:  "#7C3AED",
+		LineColor: "#94A3B8",
+		ShowGrid:  &showGrid,
+		NodeStyle: "boxed",
+	}
+
+	createBody, _ := json.Marshal(map[string]any{
+		"path": "theme-test",
+		"type": "file",
+		"doc":  doc,
+	})
+	wCreate := httptest.NewRecorder()
+	reqCreate := httptest.NewRequest(http.MethodPost, "/api/mindmaps/file", bytes.NewReader(createBody))
+	reqCreate.Header.Set("Content-Type", "application/json")
+	r.ServeHTTP(wCreate, reqCreate)
+	if wCreate.Code != http.StatusCreated {
+		t.Fatalf("create theme mindmap status=%d body=%s", wCreate.Code, wCreate.Body.String())
+	}
+	var created struct {
+		Path string `json:"path"`
+	}
+	if err := json.Unmarshal(wCreate.Body.Bytes(), &created); err != nil {
+		t.Fatalf("unmarshal create: %v", err)
+	}
+
+	// Verify GET persists SheetTheme fields
+	wGet := httptest.NewRecorder()
+	r.ServeHTTP(wGet, httptest.NewRequest(http.MethodGet, "/api/mindmaps/file?path="+url.QueryEscape(created.Path), nil))
+	if wGet.Code != http.StatusOK {
+		t.Fatalf("GET theme mindmap status=%d body=%s", wGet.Code, wGet.Body.String())
+	}
+	var getResp struct {
+		Doc mindmap.MindMapDoc `json:"doc"`
+	}
+	if err := json.Unmarshal(wGet.Body.Bytes(), &getResp); err != nil {
+		t.Fatalf("unmarshal get: %v", err)
+	}
+	got := getResp.Doc.Sheets[0].Theme
+	if got == nil || got.Preset != "midnight-neon" || got.CanvasBg != "#101828" || got.RootFill != "#7C3AED" || got.LineColor != "#94A3B8" || got.NodeStyle != "boxed" || got.ShowGrid == nil || *got.ShowGrid {
+		t.Fatalf("unexpected persisted sheet theme: %+v", got)
+	}
+
+	// Export to .xmind and verify re-import preserves sheet.xmindRaw.theme colors
+	wExp := httptest.NewRecorder()
+	r.ServeHTTP(wExp, httptest.NewRequest(http.MethodGet, "/api/mindmaps/export-xmind?path="+url.QueryEscape(created.Path), nil))
+	if wExp.Code != http.StatusOK {
+		t.Fatalf("export theme xmind status=%d body=%s", wExp.Code, wExp.Body.String())
+	}
+	wRe := uploadXMind(t, r, "ThemeRT.xmind", wExp.Body.Bytes())
+	if wRe.Code != http.StatusCreated {
+		t.Fatalf("re-import theme xmind status=%d body=%s", wRe.Code, wRe.Body.String())
+	}
+	var reResp struct {
+		Doc mindmap.MindMapDoc `json:"doc"`
+	}
+	if err := json.Unmarshal(wRe.Body.Bytes(), &reResp); err != nil {
+		t.Fatalf("unmarshal re-import: %v", err)
+	}
+	themeMap, ok := reResp.Doc.Sheets[0].XMindRaw["theme"].(map[string]any)
+	if !ok {
+		t.Fatalf("expected xmindRaw.theme in re-imported sheet, got %+v", reResp.Doc.Sheets[0].XMindRaw)
+	}
+	mapProps := themeMap["map"].(map[string]any)["properties"].(map[string]any)
+	centralProps := themeMap["centralTopic"].(map[string]any)["properties"].(map[string]any)
+	if mapProps["svg:fill"] != "#101828" || centralProps["svg:fill"] != "#7C3AED" || centralProps["line-color"] != "#94A3B8" {
+		t.Fatalf("unexpected exported xmind theme props: map=%+v central=%+v", mapProps, centralProps)
+	}
+}
+
+func TestXMindEquationRoundTrip(t *testing.T) {
+	r, _ := setupMindMapRouter(t)
+
+	modernJSON, _ := json.Marshal([]map[string]any{
+		{
+			"id":    "sheet-eq",
+			"class": "sheet",
+			"title": "Math",
+			"rootTopic": map[string]any{
+				"id":             "root-eq",
+				"title":          "Probability",
+				"structureClass": "org.xmind.ui.logic.right",
+				"children": map[string]any{
+					"attached": []map[string]any{
+						{
+							"id":    "c-eq-1",
+							"title": "",
+							"extensions": []map[string]any{
+								{
+									"provider": "org.xmind.ui.mathJax",
+									"content": map[string]any{
+										"content": `P\{(X,Y)\in D\}=\iint_\limits{D}f(x,y)dxdy`,
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+		},
+	})
+
+	archive := makeZip(t, map[string][]byte{"content.json": modernJSON})
+	w := uploadXMind(t, r, "MathEq.xmind", archive)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("import equation xmind status=%d body=%s", w.Code, w.Body.String())
+	}
+	var impResp struct {
+		Path string             `json:"path"`
+		Doc  mindmap.MindMapDoc `json:"doc"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &impResp); err != nil {
+		t.Fatalf("unmarshal import: %v", err)
+	}
+	wantEq := `P\{(X,Y)\in D\}=\iint_\limits{D}f(x,y)dxdy`
+	gotEq := impResp.Doc.Sheets[0].RootTopic.Children[0].Equation
+	if gotEq != wantEq {
+		t.Fatalf("import equation mismatch: got %q want %q", gotEq, wantEq)
+	}
+
+	wExp := httptest.NewRecorder()
+	r.ServeHTTP(wExp, httptest.NewRequest(http.MethodGet, "/api/mindmaps/export-xmind?path="+url.QueryEscape(impResp.Path), nil))
+	if wExp.Code != http.StatusOK {
+		t.Fatalf("export equation xmind status=%d body=%s", wExp.Code, wExp.Body.String())
+	}
+	wRe := uploadXMind(t, r, "MathEqRT.xmind", wExp.Body.Bytes())
+	if wRe.Code != http.StatusCreated {
+		t.Fatalf("re-import equation status=%d body=%s", wRe.Code, wRe.Body.String())
+	}
+	var reResp struct {
+		Doc mindmap.MindMapDoc `json:"doc"`
+	}
+	if err := json.Unmarshal(wRe.Body.Bytes(), &reResp); err != nil {
+		t.Fatalf("unmarshal re-import: %v", err)
+	}
+	reEq := reResp.Doc.Sheets[0].RootTopic.Children[0].Equation
+	if reEq != wantEq {
+		t.Fatalf("round-trip equation mismatch: got %q want %q", reEq, wantEq)
+	}
+}

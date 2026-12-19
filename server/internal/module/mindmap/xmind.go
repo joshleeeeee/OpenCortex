@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"math"
 	"path"
 	"path/filepath"
@@ -70,12 +71,20 @@ func ParseXMind(zipBytes []byte, storeAsset AssetStoreFunc) (MindMapDoc, int, er
 		}
 
 		data, err := readZipFile(zf)
-		if err != nil || len(data) == 0 {
+		if err != nil {
+			log.Printf("mindmap: failed to read embedded image %q from xmind: %v", zf.Name, err)
+			return nil
+		}
+		if len(data) == 0 {
 			return nil
 		}
 
 		res, err := storeAsset(path.Base(zf.Name), data)
-		if err != nil || res == nil {
+		if err != nil {
+			log.Printf("mindmap: failed to store embedded image %q from xmind: %v", zf.Name, err)
+			return nil
+		}
+		if res == nil {
 			return nil
 		}
 		importedHashes[res.Hash] = res
@@ -335,6 +344,27 @@ func parseTopicJSON(m map[string]any, resolveImage func(src string) *TopicImage)
 		}
 	}
 
+	// extensions (extract org.xmind.ui.mathJax LaTeX equation, keep any other extensions in xmindRaw)
+	var otherExtensions []any
+	if rawExts, ok := m["extensions"].([]any); ok {
+		for _, item := range rawExts {
+			em, ok := item.(map[string]any)
+			if !ok {
+				otherExtensions = append(otherExtensions, item)
+				continue
+			}
+			if asString(em["provider"]) == "org.xmind.ui.mathJax" {
+				if contentMap, ok := em["content"].(map[string]any); ok {
+					if eq := strings.TrimSpace(asString(contentMap["content"])); eq != "" && node.Equation == "" {
+						node.Equation = eq
+						continue
+					}
+				}
+			}
+			otherExtensions = append(otherExtensions, item)
+		}
+	}
+
 	// children.attached (+ preserve detached/summary inside xmindRaw)
 	var extra map[string]any
 	addExtra := func(k string, v any) {
@@ -342,6 +372,15 @@ func parseTopicJSON(m map[string]any, resolveImage func(src string) *TopicImage)
 			extra = make(map[string]any)
 		}
 		extra[k] = v
+	}
+
+	if len(otherExtensions) > 0 {
+		addExtra("extensions", otherExtensions)
+	}
+	if node.Image == nil {
+		if rawImg, hasImg := m["image"]; hasImg && rawImg != nil {
+			addExtra("image", rawImg)
+		}
 	}
 
 	if childrenMap, ok := m["children"].(map[string]any); ok {
@@ -366,7 +405,7 @@ func parseTopicJSON(m map[string]any, resolveImage func(src string) *TopicImage)
 
 	for k, v := range m {
 		switch k {
-		case "id", "title", "href", "branch", "notes", "labels", "markers", "image", "style", "children", "structureClass", "customWidth":
+		case "id", "title", "href", "branch", "notes", "labels", "markers", "image", "style", "children", "structureClass", "customWidth", "extensions":
 			continue
 		default:
 			addExtra(k, v)
@@ -576,6 +615,11 @@ func BuildXMind(doc MindMapDoc, readAsset AssetReadFunc) ([]byte, error) {
 			sheetMap["class"] = "sheet"
 		}
 		sheetMap["title"] = s.Title
+		if s.Theme != nil {
+			if themeOut := buildXMindThemeFromSheetTheme(s.Theme, sheetMap["theme"]); themeOut != nil {
+				sheetMap["theme"] = themeOut
+			}
+		}
 		sheetMap["rootTopic"] = buildTopicJSON(s.RootTopic, true, s.Layout, s.BranchShape, resolveExportImage)
 		sheetsOut = append(sheetsOut, sheetMap)
 	}
@@ -763,6 +807,25 @@ func buildTopicJSON(
 		}
 	}
 
+	if eq := strings.TrimSpace(node.Equation); eq != "" {
+		var mergedExts []any
+		if existingExts, ok := m["extensions"].([]any); ok {
+			for _, item := range existingExts {
+				if em, ok := item.(map[string]any); ok && asString(em["provider"]) == "org.xmind.ui.mathJax" {
+					continue
+				}
+				mergedExts = append(mergedExts, item)
+			}
+		}
+		mergedExts = append(mergedExts, map[string]any{
+			"provider": "org.xmind.ui.mathJax",
+			"content": map[string]any{
+				"content": eq,
+			},
+		})
+		m["extensions"] = mergedExts
+	}
+
 	childrenMap := make(map[string]any)
 	if node.XMindRaw != nil {
 		if otherChildren, ok := node.XMindRaw["children"].(map[string]any); ok {
@@ -873,4 +936,172 @@ func mapBranchShapeToXMindProps(shape string) (lineClass string, lineTapered str
 	default:
 		return "", ""
 	}
+}
+
+type xmindPresetDefaults struct {
+	canvasBg    string
+	rootFill    string
+	lineColor   string
+	fillPattern string
+	colorList   []string
+}
+
+func presetDefaultsForXMind(preset string) (xmindPresetDefaults, bool) {
+	switch strings.ToLower(strings.TrimSpace(preset)) {
+	case "business-blue":
+		return xmindPresetDefaults{
+			canvasBg:    "#FFFFFF",
+			rootFill:    "#3949AB",
+			lineColor:   "#1E293B",
+			fillPattern: "solid",
+			colorList:   []string{"#3949AB", "#0284C7", "#0D9488", "#4F46E5", "#2563EB", "#475569"},
+		}, true
+	case "rainbow-cream":
+		return xmindPresetDefaults{
+			canvasBg:    "#FAF8F5",
+			rootFill:    "#EA580C",
+			lineColor:   "#44403C",
+			fillPattern: "solid",
+			colorList:   []string{"#EA580C", "#0284C7", "#059669", "#7C3AED", "#E11D48", "#D97706"},
+		}, true
+	case "minimal-ink":
+		return xmindPresetDefaults{
+			canvasBg:    "#F8FAFC",
+			rootFill:    "#18181B",
+			lineColor:   "#3F3F46",
+			fillPattern: "none",
+			colorList:   []string{"#18181B", "#3F3F46"},
+		}, true
+	case "forest-paper":
+		return xmindPresetDefaults{
+			canvasBg:    "#F4F1EA",
+			rootFill:    "#15803D",
+			lineColor:   "#365314",
+			fillPattern: "solid",
+			colorList:   []string{"#15803D", "#0F766E", "#A16207", "#4D7C0F", "#0369A1", "#7C2D12"},
+		}, true
+	case "midnight-neon":
+		return xmindPresetDefaults{
+			canvasBg:    "#0F172A",
+			rootFill:    "#3B82F6",
+			lineColor:   "#94A3B8",
+			fillPattern: "solid",
+			colorList:   []string{"#38BDF8", "#A78BFA", "#34D399", "#FBBF24", "#FB7185", "#22D3EE"},
+		}, true
+	case "oled-mono":
+		return xmindPresetDefaults{
+			canvasBg:    "#000000",
+			rootFill:    "#2563EB",
+			lineColor:   "#D4D4D8",
+			fillPattern: "solid",
+			colorList:   []string{"#60A5FA", "#A1A1AA", "#34D399", "#FBBF24", "#F472B6", "#93C5FD"},
+		}, true
+	default:
+		return xmindPresetDefaults{}, false
+	}
+}
+
+// buildXMindThemeFromSheetTheme writes custom OpenCortex sheet theme settings back into
+// XMind's content.json sheet.theme structure while preserving unrelated existing sections.
+func buildXMindThemeFromSheetTheme(st *SheetTheme, existing any) map[string]any {
+	if st == nil {
+		return nil
+	}
+	preset := strings.TrimSpace(st.Preset)
+	hasCustom := st.CanvasBg != "" || st.RootFill != "" || st.LineColor != "" ||
+		(st.NodeStyle != "" && st.NodeStyle != "auto") || len(st.Palette) > 0
+	isNamedPreset := preset != "" && preset != "follow-app" && preset != "xmind-native"
+	if !isNamedPreset && !hasCustom {
+		return nil
+	}
+
+	out := make(map[string]any)
+	if ex, ok := existing.(map[string]any); ok {
+		for k, v := range ex {
+			out[k] = v
+		}
+	}
+
+	ensureProps := func(section string) map[string]any {
+		sec := make(map[string]any)
+		if cur, ok := out[section].(map[string]any); ok {
+			for k, v := range cur {
+				sec[k] = v
+			}
+		}
+		if _, ok := sec["id"]; !ok {
+			sec["id"] = newID()
+		}
+		props := make(map[string]any)
+		if curProps, ok := sec["properties"].(map[string]any); ok {
+			for k, v := range curProps {
+				props[k] = v
+			}
+		}
+		sec["properties"] = props
+		out[section] = sec
+		return props
+	}
+
+	defaults, hasDefaults := presetDefaultsForXMind(preset)
+	canvasBg := st.CanvasBg
+	if canvasBg == "" && hasDefaults {
+		canvasBg = defaults.canvasBg
+	}
+	rootFill := st.RootFill
+	if rootFill == "" && hasDefaults {
+		rootFill = defaults.rootFill
+	}
+	lineColor := st.LineColor
+	if lineColor == "" && hasDefaults {
+		lineColor = defaults.lineColor
+	}
+	fillPattern := ""
+	switch st.NodeStyle {
+	case "boxed":
+		fillPattern = "solid"
+	case "borderless":
+		fillPattern = "none"
+	default:
+		if hasDefaults {
+			fillPattern = defaults.fillPattern
+		}
+	}
+	palette := st.Palette
+	if len(palette) == 0 && hasDefaults {
+		palette = defaults.colorList
+	}
+
+	if canvasBg != "" || len(palette) > 0 {
+		mp := ensureProps("map")
+		if canvasBg != "" {
+			mp["svg:fill"] = canvasBg
+		}
+		if len(palette) > 0 {
+			mp["color-list"] = strings.Join(palette, " ")
+		}
+	}
+	if rootFill != "" || lineColor != "" {
+		cp := ensureProps("centralTopic")
+		if rootFill != "" {
+			cp["svg:fill"] = rootFill
+			cp["fill-pattern"] = "solid"
+		}
+		if lineColor != "" {
+			cp["line-color"] = lineColor
+		}
+	}
+	if fillPattern != "" || lineColor != "" {
+		mainP := ensureProps("mainTopic")
+		subP := ensureProps("subTopic")
+		if fillPattern != "" {
+			mainP["fill-pattern"] = fillPattern
+			subP["fill-pattern"] = fillPattern
+		}
+		if lineColor != "" {
+			mainP["line-color"] = lineColor
+			subP["line-color"] = lineColor
+		}
+	}
+	return out
 }

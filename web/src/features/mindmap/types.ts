@@ -37,6 +37,7 @@ export interface TopicStyle {
   fontSize?: number;
   width?: number;
   branchShape?: BranchShape;
+  textAlign?: 'left' | 'center' | 'right';
 }
 
 export interface TopicTextRun {
@@ -50,6 +51,7 @@ export interface TopicNode {
   id: string;
   title: string;
   richTitle?: TopicTextRun[];
+  equation?: string;
   side?: 'left' | 'right';
   notes?: string;
   labels?: string[];
@@ -62,12 +64,35 @@ export interface TopicNode {
   xmindRaw?: Record<string, unknown>;
 }
 
+export type SheetThemePresetId =
+  | 'follow-app'
+  | 'xmind-native'
+  | 'business-blue'
+  | 'rainbow-cream'
+  | 'minimal-ink'
+  | 'forest-paper'
+  | 'midnight-neon'
+  | 'oled-mono';
+
+export type SheetNodeStyleMode = 'auto' | 'boxed' | 'borderless';
+
+export interface SheetTheme {
+  preset?: SheetThemePresetId;
+  canvasBg?: string;
+  rootFill?: string;
+  lineColor?: string;
+  showGrid?: boolean;
+  nodeStyle?: SheetNodeStyleMode;
+  palette?: string[];
+}
+
 export interface MindMapSheet {
   id: string;
   title: string;
   layout: MindMapLayout;
   branchShape?: BranchShape;
   rainbowBranches?: boolean;
+  theme?: SheetTheme;
   rootTopic: TopicNode;
   xmindRaw?: Record<string, unknown>;
 }

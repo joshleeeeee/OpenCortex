@@ -66,12 +66,14 @@ import {
   updateNode,
   updateNodes,
 } from './treeOps';
+import { resolveEffectiveSheetTheme } from './sheetThemes';
 import type {
   BranchShape,
   MindMapDoc,
   MindMapLayout,
   MindMapSheet,
   MindMapTreeNode,
+  SheetTheme,
   TopicNode,
 } from './types';
 
@@ -558,6 +560,34 @@ export function MindMapPage() {
     [mutateDoc]
   );
 
+  const handleUpdateSheetTheme = useCallback(
+    (updater: (prev: SheetTheme | undefined) => SheetTheme | undefined) => {
+      mutateDoc(
+        (prev) => ({
+          ...prev,
+          sheets: prev.sheets.map((s) => {
+            if (s.id !== (prev.activeSheetId ?? prev.sheets[0].id)) return s;
+            const nextTheme = updater(s.theme);
+            const next = { ...s };
+            if (nextTheme && Object.keys(nextTheme).length > 0) {
+              next.theme = nextTheme;
+            } else {
+              delete next.theme;
+            }
+            return next;
+          }),
+        }),
+        'push'
+      );
+    },
+    [mutateDoc]
+  );
+
+  const activeSheetTheme = useMemo(
+    () => (activeSheet ? resolveEffectiveSheetTheme(activeSheet, preset) : null),
+    [activeSheet, preset]
+  );
+
   const uploadImageForNode = useCallback(
     async (file: File, targetNodeId?: string) => {
       const nodeId = targetNodeId ?? primarySelectedId;
@@ -843,19 +873,36 @@ export function MindMapPage() {
         );
       } else {
         const sheetVisual = resolveSheetVisualStyle(activeSheet);
+        const effTheme = activeSheetTheme ?? resolveEffectiveSheetTheme(activeSheet, preset);
         const layout =
           canvasRef.current?.getLayoutResult() ??
           computeMindMapLayout(activeSheet.rootTopic, activeSheet.layout, {
             rainbow: resolveEffectiveRainbow(activeSheet),
-            polarity: preset.polarity,
+            polarity: effTheme.polarity,
+            palette: effTheme.palette,
             branchShape: sheetVisual.branchShape,
+            subBranchShape: sheetVisual.subBranchShape,
             borderlessMain: sheetVisual.borderlessMain,
             borderlessSub: sheetVisual.borderlessSub,
           });
         if (kind === 'svg') {
-          await exportMindMapSvg(layout.nodes, layout.edges, layout.bounds, preset, baseName);
+          await exportMindMapSvg(
+            layout.nodes,
+            layout.edges,
+            layout.bounds,
+            effTheme,
+            baseName,
+            layout.boundaries
+          );
         } else {
-          await exportMindMapPng(layout.nodes, layout.edges, layout.bounds, preset, baseName);
+          await exportMindMapPng(
+            layout.nodes,
+            layout.edges,
+            layout.bounds,
+            effTheme,
+            baseName,
+            layout.boundaries
+          );
         }
       }
     } catch (err) {
@@ -1347,6 +1394,7 @@ export function MindMapPage() {
                 onUpdateRoot={handleUpdateRoot}
                 onChangeLayout={handleChangeLayout}
                 onChangeBranchShape={handleChangeBranchShape}
+                onUpdateSheetTheme={handleUpdateSheetTheme}
                 onToggleRainbow={handleToggleRainbow}
                 onToggleWheelMode={toggleWheelMode}
                 onOpenImage={(src, alt) => setLightbox({ src, alt })}
@@ -1489,12 +1537,19 @@ export function MindMapPage() {
                 : undefined
             }
             selectedNodes={selectedNodes}
+            sheet={activeSheet}
+            sheetTheme={activeSheetTheme}
+            rainbowBranches={activeSheet ? resolveEffectiveRainbow(activeSheet) : false}
             width={inspectorWidth}
             uploading={uploadingImage}
             onUpdateNode={handleUpdateSelectedNode}
             onUpdateTextField={handleUpdateSelectedTextField}
             onBatchUpdate={handleBatchUpdate}
             onBatchDelete={handleBatchDelete}
+            onChangeLayout={handleChangeLayout}
+            onChangeBranchShape={handleChangeBranchShape}
+            onToggleRainbow={handleToggleRainbow}
+            onUpdateSheetTheme={handleUpdateSheetTheme}
             onUploadImage={() => imageInputRef.current?.click()}
             onOpenImage={(src, alt) => setLightbox({ src, alt })}
             onClose={toggleInspector}

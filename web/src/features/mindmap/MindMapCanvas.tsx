@@ -37,6 +37,7 @@ import {
   RotateCcw,
   Scissors,
   Search,
+  Sigma,
   Trash2,
   UnfoldVertical,
   Upload,
@@ -85,13 +86,28 @@ import {
   updateNodes,
   wrapWithParentNode,
 } from './treeOps';
+import {
+  buildEquationPatch,
+  getNodeEquation,
+  renderEquationHtml,
+  subscribeEquationFontsReady,
+} from './equation';
 import { BranchShapeIcon, getBranchShapeLabel } from './BranchShapeIcon';
+import {
+  contrastTextFor,
+  getMapThemePresetLabel,
+  hasXMindNativeTheme,
+  MINDMAP_THEME_PRESETS,
+  mixHexColors,
+  resolveEffectiveSheetTheme,
+} from './sheetThemes';
 import {
   BRANCH_SHAPES,
   NODE_TEXT_SWATCHES,
   type BranchShape,
   type MindMapLayout,
   type MindMapSheet,
+  type SheetTheme,
   type TopicNode,
   type TopicTextRun,
 } from './types';
@@ -116,6 +132,7 @@ interface MindMapCanvasProps {
   onUpdateRoot: (nextRoot: TopicNode, historyMode?: 'push' | 'coalesce' | 'none') => void;
   onChangeLayout: (layout: MindMapLayout) => void;
   onChangeBranchShape: (shape: BranchShape | undefined) => void;
+  onUpdateSheetTheme: (updater: (prev: SheetTheme | undefined) => SheetTheme | undefined) => void;
   onToggleRainbow: () => void;
   onToggleWheelMode: () => void;
   onOpenImage: (url: string, alt: string) => void;
@@ -179,6 +196,7 @@ export const MindMapCanvas = forwardRef<MindMapCanvasHandle, MindMapCanvasProps>
       onUpdateRoot,
       onChangeLayout,
       onChangeBranchShape,
+      onUpdateSheetTheme,
       onToggleRainbow,
       onToggleWheelMode,
       onOpenImage,
@@ -199,7 +217,7 @@ export const MindMapCanvas = forwardRef<MindMapCanvasHandle, MindMapCanvasProps>
     const mw = messages.mindmapWorkspace;
     const activePresetId = useAppStore((s) => s.activePresetId);
     const preset = useMemo(() => getThemePreset(activePresetId), [activePresetId]);
-    const colors = preset.colors;
+    const sheetTheme = useMemo(() => resolveEffectiveSheetTheme(sheet, preset), [sheet, preset]);
 
     const containerRef = useRef<HTMLDivElement | null>(null);
     const searchInputRef = useRef<HTMLInputElement | null>(null);
@@ -227,6 +245,17 @@ export const MindMapCanvas = forwardRef<MindMapCanvasHandle, MindMapCanvasProps>
     const [formatState, setFormatState] = useState({ bold: false, italic: false });
     const editingCommitLockRef = useRef(false);
     const justOpenedFromShortcutRef = useRef(0);
+
+    const [editingEqId, setEditingEqId] = useState<string | null>(null);
+    const [eqDraft, setEqDraft] = useState('');
+    const eqTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+    const [eqFontVersion, setEqFontVersion] = useState(0);
+
+    useEffect(() => {
+      return subscribeEquationFontsReady(() => {
+        setEqFontVersion((v) => v + 1);
+      });
+    }, []);
 
     const [searchMatchIdx, setSearchMatchIdx] = useState(0);
     const [spaceHeld, setSpaceHeld] = useState(false);
@@ -316,19 +345,21 @@ export const MindMapCanvas = forwardRef<MindMapCanvasHandle, MindMapCanvasProps>
     const layoutOptions = useMemo<LayoutOptions>(
       () => ({
         rainbow: rainbowBranches,
-        polarity: preset.polarity,
+        polarity: sheetTheme.polarity,
+        palette: sheetTheme.palette,
         branchShape: sheetVisual.branchShape,
+        subBranchShape: sheetVisual.subBranchShape,
         borderlessMain: sheetVisual.borderlessMain,
         borderlessSub: sheetVisual.borderlessSub,
         liveImageResize,
         liveNodeResize,
       }),
-      [rainbowBranches, preset.polarity, sheetVisual, liveImageResize, liveNodeResize]
+      [rainbowBranches, sheetTheme.polarity, sheetTheme.palette, sheetVisual, liveImageResize, liveNodeResize]
     );
 
     const layoutResult = useMemo(
       () => computeMindMapLayout(sheet.rootTopic, sheet.layout, layoutOptions),
-      [sheet.rootTopic, sheet.layout, layoutOptions]
+      [sheet.rootTopic, sheet.layout, layoutOptions, eqFontVersion]
     );
     const layoutResultRef = useRef(layoutResult);
     layoutResultRef.current = layoutResult;
@@ -452,6 +483,7 @@ export const MindMapCanvas = forwardRef<MindMapCanvasHandle, MindMapCanvasProps>
     // Cancel inline edit & popovers when switching sheets
     useEffect(() => {
       setEditingId(null);
+      setEditingEqId(null);
       setContextMenu(null);
       setHoveredNote(null);
       setBranchShapeMenuOpen(false);
@@ -578,13 +610,73 @@ export const MindMapCanvas = forwardRef<MindMapCanvasHandle, MindMapCanvasProps>
       setEditingId(nodeId);
     }, []);
 
+    const openEquationEditor = useCallback(
+      (nodeId: string) => {
+        const pn = layoutResultRef.current.nodes.find((n) => n.id === nodeId);
+        if (!pn) return;
+        setEditingId(null);
+        setHoveredNote(null);
+        onSelectNodes([nodeId]);
+        setEqDraft(getNodeEquation(pn.node));
+        setEditingEqId(nodeId);
+        requestAnimationFrame(() => {
+          eqTextareaRef.current?.focus();
+          eqTextareaRef.current?.select();
+        });
+      },
+      [onSelectNodes]
+    );
+
+    const commitEquationEdit = useCallback(
+      (overrideValue?: string) => {
+        if (!editingEqId) return;
+        const targetId = editingEqId;
+        const value = overrideValue !== undefined ? overrideValue : eqDraft;
+        const pn = layoutResultRef.current.nodes.find((n) => n.id === targetId);
+        setEditingEqId(null);
+        if (!pn) return;
+        const prevEq = getNodeEquation(pn.node);
+        if (value.trim() !== prevEq) {
+          const patch = buildEquationPatch(pn.node, value);
+          onUpdateRoot(
+            updateNode(sheet.rootTopic, targetId, (n) => ({ ...n, ...patch })),
+            'push'
+          );
+        }
+        requestAnimationFrame(() => containerRef.current?.focus());
+      },
+      [editingEqId, eqDraft, sheet.rootTopic, onUpdateRoot]
+    );
+
+    const cancelEquationEdit = useCallback(() => {
+      setEditingEqId(null);
+      requestAnimationFrame(() => containerRef.current?.focus());
+    }, []);
+
+    // Close the floating LaTeX equation editor when clicking anywhere outside it
+    // (saving changes if modified, matching inline node editing behavior).
+    useEffect(() => {
+      if (!editingEqId) return;
+      const handleOutsidePointerDown = (e: PointerEvent) => {
+        const target = e.target;
+        if (target instanceof Element && target.closest('[data-equation-editor="true"]')) {
+          return;
+        }
+        commitEquationEdit();
+      };
+      document.addEventListener('pointerdown', handleOutsidePointerDown, true);
+      return () => {
+        document.removeEventListener('pointerdown', handleOutsidePointerDown, true);
+      };
+    }, [editingEqId, commitEquationEdit]);
+
     const getEditingDefaultColor = useCallback(
       (nodeId: string): string => {
         const pn = layoutResultRef.current.nodes.find((n) => n.id === nodeId);
-        if (!pn) return colors.text;
-        return pn.node.style?.color || (pn.depth === 0 ? '#ffffff' : colors.text);
+        if (!pn) return sheetTheme.textColor;
+        return pn.node.style?.color || (pn.depth === 0 ? sheetTheme.rootTextColor : sheetTheme.textColor);
       },
-      [colors.text]
+      [sheetTheme.textColor, sheetTheme.rootTextColor]
     );
 
     const commitEditing = useCallback(() => {
@@ -1674,6 +1766,44 @@ export const MindMapCanvas = forwardRef<MindMapCanvasHandle, MindMapCanvasProps>
             ],
           },
           {
+            id: 'cm-map-theme',
+            label: mw.canvasMenuMapTheme,
+            icon: Palette,
+            submenu: [
+              {
+                id: 'cm-mt-follow-app',
+                label: `${sheetTheme.presetId === 'follow-app' ? '● ' : ''}${mw.mapThemeFollowApp}`,
+                onSelect: () =>
+                  onUpdateSheetTheme((prev) => ({
+                    preset: 'follow-app',
+                    showGrid: prev?.showGrid,
+                  })),
+              },
+              ...(hasXMindNativeTheme(sheet)
+                ? [
+                    {
+                      id: 'cm-mt-xmind-native',
+                      label: `${sheetTheme.presetId === 'xmind-native' ? '● ' : ''}${mw.mapThemeXMindNative}`,
+                      onSelect: () =>
+                        onUpdateSheetTheme((prev) => ({
+                          preset: 'xmind-native',
+                          showGrid: prev?.showGrid,
+                        })),
+                    },
+                  ]
+                : []),
+              ...MINDMAP_THEME_PRESETS.map((p) => ({
+                id: `cm-mt-${p.id}`,
+                label: `${sheetTheme.presetId === p.id ? '● ' : ''}${getMapThemePresetLabel(p.id, mw)}`,
+                onSelect: () =>
+                  onUpdateSheetTheme((prev) => ({
+                    preset: p.id,
+                    showGrid: prev?.showGrid,
+                  })),
+              })),
+            ],
+          },
+          {
             id: 'cm-export',
             label: mw.canvasMenuExport,
             icon: Download,
@@ -1727,6 +1857,12 @@ export const MindMapCanvas = forwardRef<MindMapCanvasHandle, MindMapCanvasProps>
 
       return [
         { id: 'nm-edit', label: mw.nodeMenuEdit, icon: Pencil, shortcut: 'F2', onSelect: () => startEditing(nodeId) },
+        {
+          id: 'nm-equation',
+          label: pn.equation ? mw.equationEditMenu : mw.equationAddMenu,
+          icon: Sigma,
+          onSelect: () => openEquationEditor(nodeId),
+        },
         { id: 'nm-child', label: mw.nodeMenuAddChild, icon: Plus, shortcut: 'Tab', onSelect: () => handleAddChild(nodeId) },
         {
           id: 'nm-sib',
@@ -1864,9 +2000,11 @@ export const MindMapCanvas = forwardRef<MindMapCanvasHandle, MindMapCanvasProps>
       contextMenu,
       mw,
       t,
+      sheet,
       sheet.rootTopic,
       sheet.layout,
       sheet.branchShape,
+      sheetTheme.presetId,
       layoutResult.nodes,
       selectedSet,
       selectedNodeIds,
@@ -1877,8 +2015,10 @@ export const MindMapCanvas = forwardRef<MindMapCanvasHandle, MindMapCanvasProps>
       onToggleRainbow,
       onChangeLayout,
       onChangeBranchShape,
+      onUpdateSheetTheme,
       onExport,
       startEditing,
+      openEquationEditor,
       handleAddChild,
       handleAddSibling,
       handleAddSiblingBefore,
@@ -1912,11 +2052,11 @@ export const MindMapCanvas = forwardRef<MindMapCanvasHandle, MindMapCanvasProps>
               y1={target.y}
               x2={x}
               y2={target.y + target.height}
-              stroke={colors.accent}
+              stroke={sheetTheme.accentColor}
               strokeWidth={3}
               strokeLinecap="round"
             />
-            <circle cx={x} cy={target.y} r={4} fill={colors.accent} />
+            <circle cx={x} cy={target.y} r={4} fill={sheetTheme.accentColor} />
           </g>
         );
       }
@@ -1928,11 +2068,11 @@ export const MindMapCanvas = forwardRef<MindMapCanvasHandle, MindMapCanvasProps>
             y1={y}
             x2={target.x + target.width}
             y2={y}
-            stroke={colors.accent}
+            stroke={sheetTheme.accentColor}
             strokeWidth={3}
             strokeLinecap="round"
           />
-          <circle cx={target.x} cy={y} r={4} fill={colors.accent} />
+          <circle cx={target.x} cy={y} r={4} fill={sheetTheme.accentColor} />
         </g>
       );
     };
@@ -1940,22 +2080,25 @@ export const MindMapCanvas = forwardRef<MindMapCanvasHandle, MindMapCanvasProps>
     const gridSpacing = 24 * view.zoom;
     const gridOffsetX = ((view.x % gridSpacing) + gridSpacing) % gridSpacing;
     const gridOffsetY = ((view.y % gridSpacing) + gridSpacing) % gridSpacing;
-    const gridDotOpacity = preset.polarity === 'dark' ? 0.35 : 0.6;
+    const gridDotOpacity = sheetTheme.polarity === 'dark' ? 0.38 : 0.62;
 
     const editingIsRoot = editingNode?.depth === 0;
     const editingFill = editingNode
       ? editingNode.node.style?.fill ||
-        (editingIsRoot ? colors.accent : colors.elevated)
-      : colors.elevated;
+        (editingIsRoot ? sheetTheme.rootFill : sheetTheme.mainFill)
+      : sheetTheme.mainFill;
     const editingColor = editingNode
-      ? editingNode.node.style?.color || (editingIsRoot ? '#ffffff' : colors.text)
-      : colors.text;
+      ? editingNode.node.style?.color ||
+        (editingIsRoot ? sheetTheme.rootTextColor : sheetTheme.textColor)
+      : sheetTheme.textColor;
 
     return (
       <div
         ref={containerRef}
         tabIndex={0}
         data-mindmap-canvas="true"
+        data-map-theme-active={sheetTheme.presetId}
+        style={{ backgroundColor: sheetTheme.canvasBg }}
         onKeyDown={handleCanvasKeyDown}
         onPointerDown={handleCanvasPointerDown}
         onPointerMove={handleCanvasPointerMove}
@@ -1974,7 +2117,7 @@ export const MindMapCanvas = forwardRef<MindMapCanvasHandle, MindMapCanvasProps>
           e.preventDefault();
           setContextMenu({ x: e.clientX, y: e.clientY, nodeId: null });
         }}
-        className={`relative h-full w-full select-none overflow-hidden bg-oc-bg outline-none ${
+        className={`relative h-full w-full select-none overflow-hidden outline-none transition-colors duration-200 ${
           spaceHeld ? 'cursor-grab active:cursor-grabbing' : dragGhost ? 'cursor-grabbing' : 'cursor-default'
         }`}
       >
@@ -1992,7 +2135,7 @@ export const MindMapCanvas = forwardRef<MindMapCanvasHandle, MindMapCanvasProps>
                 cx={1.5}
                 cy={1.5}
                 r={Math.max(0.8, Math.min(1.8, view.zoom))}
-                fill={colors.border}
+                fill={sheetTheme.gridDotColor}
                 opacity={gridDotOpacity}
               />
             </pattern>
@@ -2001,29 +2144,88 @@ export const MindMapCanvas = forwardRef<MindMapCanvasHandle, MindMapCanvasProps>
                 dx="0"
                 dy="6"
                 stdDeviation="10"
-                floodColor={colors.accent}
-                floodOpacity={preset.polarity === 'dark' ? 0.35 : 0.22}
+                floodColor={sheetTheme.rootFill}
+                floodOpacity={sheetTheme.polarity === 'dark' ? 0.35 : 0.22}
               />
             </filter>
           </defs>
 
-          <rect
-            width="100%"
-            height="100%"
-            fill={`url(#mm-dot-grid-${sheet.id})`}
-            data-canvas-bg="true"
-          />
+          {sheetTheme.showGrid && (
+            <rect
+              width="100%"
+              height="100%"
+              fill={`url(#mm-dot-grid-${sheet.id})`}
+              data-canvas-bg="true"
+              data-canvas-grid="true"
+            />
+          )}
 
           <g transform={`translate(${view.x}, ${view.y}) scale(${view.zoom})`}>
+            {/* XMind Boundaries (group frames rendered behind edges and nodes) */}
+            {layoutResult.boundaries.length > 0 && (
+              <g pointerEvents="none">
+                {layoutResult.boundaries.map((b) => {
+                  const defaultFill =
+                    sheetTheme.polarity === 'dark'
+                      ? 'rgba(255, 255, 255, 0.09)'
+                      : 'rgba(15, 23, 42, 0.045)';
+                  const defaultStroke =
+                    sheetTheme.polarity === 'dark'
+                      ? 'rgba(255, 255, 255, 0.72)'
+                      : 'rgba(71, 85, 105, 0.52)';
+                  const strokeCol = b.stroke || defaultStroke;
+                  return (
+                    <g key={b.id} data-boundary-id={b.id}>
+                      <rect
+                        x={b.x}
+                        y={b.y}
+                        width={b.width}
+                        height={b.height}
+                        rx={8}
+                        fill={b.fill || defaultFill}
+                        stroke={strokeCol}
+                        strokeWidth={1.35}
+                        strokeDasharray="6 4"
+                      />
+                      {b.title && (
+                        <g transform={`translate(${b.x + 12}, ${b.y - 10})`}>
+                          <rect
+                            x={0}
+                            y={0}
+                            width={Math.max(36, b.title.length * 11 + 16)}
+                            height={20}
+                            rx={6}
+                            fill={strokeCol}
+                          />
+                          <text
+                            x={Math.max(36, b.title.length * 11 + 16) / 2}
+                            y={10.5}
+                            textAnchor="middle"
+                            dominantBaseline="central"
+                            fontSize={11}
+                            fontWeight={600}
+                            fontFamily={fontStack}
+                            fill={sheetTheme.polarity === 'dark' ? '#0f172a' : '#ffffff'}
+                          >
+                            {b.title}
+                          </text>
+                        </g>
+                      )}
+                    </g>
+                  );
+                })}
+              </g>
+            )}
+
             {/* Edges */}
             <g>
               {layoutResult.edges.map((edge) => {
-                const col = edge.color || colors.text;
+                const col = edge.color || sheetTheme.lineColor;
                 const lineOpacity = edge.color
                   ? 0.9
-                  : preset.polarity === 'dark'
-                    ? 0.62
-                    : 0.75;
+                  : sheetTheme.polarity === 'dark'
+                    ? 0.72
+                    : 0.85;
                 if (edge.tapered) {
                   return (
                     <path
@@ -2065,43 +2267,107 @@ export const MindMapCanvas = forwardRef<MindMapCanvasHandle, MindMapCanvasProps>
                   dropIndicator?.targetId === pn.id && dropIndicator.mode === 'child';
                 const isFileDropTarget = fileDragMode === 'image' && fileDropTargetId === pn.id;
 
+                const useMainInheritedFill =
+                  !isBorderless &&
+                  isMain &&
+                  !pn.node.style?.fill &&
+                  sheetTheme.presetId === 'xmind-native' &&
+                  Boolean(sheetTheme.mainFillInherited && pn.branchColor);
+                const useSubInheritedFill =
+                  !isBorderless &&
+                  !isRoot &&
+                  !isMain &&
+                  !pn.node.style?.fill &&
+                  sheetTheme.presetId === 'xmind-native' &&
+                  Boolean(sheetTheme.subFillInherited && pn.branchColor);
+
+                const inheritedSubBg = useSubInheritedFill
+                  ? mixHexColors(
+                      pn.branchColor!,
+                      sheetTheme.canvasBg,
+                      sheetTheme.polarity === 'dark' ? 0.19 : 0.15
+                    )
+                  : undefined;
+                const inheritedSubBorder = useSubInheritedFill
+                  ? mixHexColors(
+                      pn.branchColor!,
+                      sheetTheme.canvasBg,
+                      sheetTheme.polarity === 'dark' ? 0.36 : 0.28
+                    )
+                  : undefined;
+
                 const fill = isBorderless
                   ? isSelected
-                    ? colors.accent
+                    ? sheetTheme.accentColor
                     : isHovered
-                      ? colors.elevated
+                      ? sheetTheme.mainFill
                       : 'transparent'
                   : pn.node.style?.fill ||
-                    (isRoot ? colors.accent : isMain ? colors.elevated : colors.sidebar);
+                    (isRoot
+                      ? sheetTheme.rootFill
+                      : useMainInheritedFill
+                        ? pn.branchColor!
+                        : inheritedSubBg
+                          ? inheritedSubBg
+                          : isMain
+                            ? sheetTheme.mainFill
+                            : sheetTheme.subFill);
                 const fillOpacity = isBorderless
                   ? isSelected
-                    ? 0.1
+                    ? 0.12
                     : isHovered
                       ? 0.75
                       : 0
                   : 1;
+                const hasTitleText = Boolean(pn.node.title.trim());
                 const isEmptyBorderless =
                   isBorderless &&
-                  !pn.node.title.trim() &&
+                  !hasTitleText &&
+                  !pn.equation &&
                   !pn.imageHeight &&
                   !pn.markersHeight &&
                   !pn.labelsHeight;
                 const stroke = isBorderless
                   ? isEmptyBorderless && !isSelected
-                    ? colors.border
+                    ? sheetTheme.subBorder
                     : 'none'
                   : isSelected
-                    ? colors.accent
+                    ? sheetTheme.accentColor
                     : isActiveSearchHit
                       ? '#f59e0b'
                       : isRoot
-                        ? pn.node.style?.branchColor || colors.accent
-                        : isMain
-                          ? pn.branchColor || colors.border
-                          : pn.node.style?.branchColor || colors.border;
-                const textColor = pn.node.style?.color || (isRoot ? '#ffffff' : colors.text);
-                const padX = isRoot ? 22 : isMain ? (pn.borderless ? 8 : 14) : pn.borderless ? 7 : 12;
-                const padY = isRoot ? 11 : isMain ? (pn.borderless ? 4 : 8) : pn.borderless ? 3 : 6;
+                        ? pn.node.style?.branchColor || sheetTheme.rootStroke
+                        : useMainInheritedFill
+                          ? pn.branchColor!
+                          : inheritedSubBorder
+                            ? inheritedSubBorder
+                            : isMain
+                              ? pn.branchColor || sheetTheme.mainBorder
+                              : pn.node.style?.branchColor || sheetTheme.subBorder;
+                const textColor =
+                  pn.node.style?.color ||
+                  (isRoot
+                    ? sheetTheme.rootTextColor
+                    : useMainInheritedFill
+                      ? contrastTextFor(pn.branchColor!)
+                      : inheritedSubBg
+                        ? contrastTextFor(inheritedSubBg)
+                        : sheetTheme.textColor);
+                const padX =
+                  pn.padX ??
+                  (isRoot ? 22 : isMain ? (pn.borderless ? 8 : 14) : pn.borderless ? 7 : 12);
+                const padY =
+                  pn.padY ??
+                  (isRoot ? 11 : isMain ? (pn.borderless ? 4 : 8) : pn.borderless ? 3 : 6);
+                const markersCount = pn.node.markers?.length ?? 0;
+                const isMarkerOnly =
+                  markersCount > 0 && !hasTitleText && !pn.equationHeight && !pn.imageHeight;
+                const hasVisibleTitle =
+                  hasTitleText || (!pn.equationHeight && !pn.imageHeight && !isMarkerOnly);
+                const inlineMarkersW =
+                  pn.markersHeight === 0 && markersCount > 0
+                    ? (pn.markersWidth ?? markersCount * 20)
+                    : 0;
                 const nodeRadius = isRoot
                   ? sheet.layout === 'logic-right'
                     ? 10
@@ -2116,8 +2382,12 @@ export const MindMapCanvas = forwardRef<MindMapCanvasHandle, MindMapCanvasProps>
                 const markersY = cursorY;
                 if (pn.markersHeight > 0) cursorY += pn.markersHeight + 4;
                 const imageY = cursorY;
-                if (pn.imageHeight > 0) cursorY += pn.imageHeight + 8;
+                if (pn.imageHeight > 0) {
+                  cursorY += pn.imageHeight + (hasVisibleTitle || pn.equationHeight > 0 ? 8 : 0);
+                }
                 const textStartY = cursorY;
+                const titleBlockH = hasVisibleTitle ? pn.titleLines.length * pn.lineHeight : 0;
+                const equationY = textStartY + titleBlockH + (hasTitleText && pn.equationHeight > 0 ? 6 : 0);
 
                 const hasChildren = Boolean(pn.node.children && pn.node.children.length > 0);
                 let toggleX = pn.x + pn.width + (isBorderless ? 9 : 11);
@@ -2144,7 +2414,11 @@ export const MindMapCanvas = forwardRef<MindMapCanvasHandle, MindMapCanvasProps>
                     onPointerDown={(e) => handleNodePointerDown(e, pn, false)}
                     onDoubleClick={(e) => {
                       e.stopPropagation();
-                      startEditing(pn.id);
+                      if (!hasTitleText && pn.equation) {
+                        openEquationEditor(pn.id);
+                      } else {
+                        startEditing(pn.id);
+                      }
                     }}
                     onContextMenu={(e) => {
                       if (suppressNextContextMenuRef.current) {
@@ -2175,10 +2449,10 @@ export const MindMapCanvas = forwardRef<MindMapCanvasHandle, MindMapCanvasProps>
                         fill="none"
                         stroke={
                           isDropChild || isFileDropTarget
-                            ? colors.accent
+                            ? sheetTheme.accentColor
                             : isActiveSearchHit || isSearchHit
                               ? '#f59e0b'
-                              : colors.accent
+                              : sheetTheme.accentColor
                         }
                         strokeWidth={isDropChild || isActiveSearchHit || isFileDropTarget ? 2.2 : 1.6}
                         strokeDasharray={isDropChild || isFileDropTarget ? '5 3' : undefined}
@@ -2213,22 +2487,15 @@ export const MindMapCanvas = forwardRef<MindMapCanvasHandle, MindMapCanvasProps>
                       filter={isRoot ? `url(#mm-root-shadow-${sheet.id})` : undefined}
                     />
 
-                    {/* Subtle branch color accent bar for boxed depth >= 2 */}
-                    {!isRoot && !isMain && !isBorderless && pn.branchColor && !pn.node.style?.fill && (
-                      <rect
-                        x={pn.side === 'left' ? pn.x + pn.width - 3.5 : pn.x}
-                        y={pn.y + 4}
-                        width={3.5}
-                        height={Math.max(8, pn.height - 8)}
-                        rx={1.75}
-                        fill={pn.branchColor}
-                        opacity={0.9}
-                      />
-                    )}
-
-                    {/* Markers row */}
-                    {pn.markersHeight > 0 && pn.node.markers && (
-                      <g transform={`translate(${pn.x + padX}, ${markersY + 2})`}>
+                    {/* Markers (inline left of content by default, matching XMind native) */}
+                    {markersCount > 0 && pn.node.markers && (
+                      <g
+                        transform={`translate(${pn.x + padX}, ${
+                          pn.markersHeight > 0
+                            ? markersY + 2
+                            : pn.y + (pn.height - 16) / 2
+                        })`}
+                      >
                         {pn.node.markers.map((mid, idx) => (
                           <g key={`${mid}-${idx}`} transform={`translate(${idx * 20}, 0)`}>
                             <MarkerIcon markerId={mid} size={16} />
@@ -2278,8 +2545,8 @@ export const MindMapCanvas = forwardRef<MindMapCanvasHandle, MindMapCanvasProps>
                             width={pn.imageWidth + 2}
                             height={pn.imageHeight + 2}
                             rx={6}
-                            fill={colors.bg}
-                            stroke={showImgControls ? colors.accent : colors.border}
+                            fill={sheetTheme.canvasBg}
+                            stroke={showImgControls ? sheetTheme.accentColor : sheetTheme.subBorder}
                             strokeWidth={isResizingThis ? 1.8 : 1}
                           />
                           <image
@@ -2351,7 +2618,7 @@ export const MindMapCanvas = forwardRef<MindMapCanvasHandle, MindMapCanvasProps>
                                 cy={c.cy}
                                 r={5}
                                 fill="#ffffff"
-                                stroke={colors.accent}
+                                stroke={sheetTheme.accentColor}
                                 strokeWidth={1.8}
                                 style={{ cursor: c.cursor }}
                                 onPointerDown={(e) => handleImageResizeStart(e, pn, c.id)}
@@ -2380,12 +2647,29 @@ export const MindMapCanvas = forwardRef<MindMapCanvasHandle, MindMapCanvasProps>
                     })()}
 
                     {/* Multi-line Rich Title */}
-                    {(() => {
-                      const centerText =
-                        isRoot || (sheet.layout === 'org-down' && !isBorderless);
-                      const textX = centerText
-                        ? pn.x + (pn.width - pn.badgesWidth) / 2
-                        : pn.x + padX;
+                    {hasVisibleTitle && (() => {
+                      const resolvedAlign: 'left' | 'center' | 'right' =
+                        pn.node.style?.textAlign ??
+                        (isRoot || (sheet.layout === 'org-down' && !isBorderless)
+                          ? 'center'
+                          : 'left');
+                      const contentLeft = pn.x + padX + inlineMarkersW;
+                      const contentAvailW = Math.max(
+                        12,
+                        pn.width - padX * 2 - inlineMarkersW - pn.badgesWidth
+                      );
+                      const textX =
+                        resolvedAlign === 'center'
+                          ? contentLeft + contentAvailW / 2
+                          : resolvedAlign === 'right'
+                            ? contentLeft + contentAvailW
+                            : contentLeft;
+                      const textAnchor =
+                        resolvedAlign === 'center'
+                          ? 'middle'
+                          : resolvedAlign === 'right'
+                            ? 'end'
+                            : 'start';
                       const baseWeight = isRoot ? 700 : isMain ? 600 : 400;
                       return (
                         <g>
@@ -2393,12 +2677,12 @@ export const MindMapCanvas = forwardRef<MindMapCanvasHandle, MindMapCanvasProps>
                             <text
                               key={i}
                               x={textX}
-                              y={textStartY + (i + 0.5) * pn.lineHeight}
+                              y={textStartY + (i + 0.5) * pn.lineHeight - 1}
                               fill={textColor}
                               fontSize={pn.fontSize}
                               fontWeight={baseWeight}
                               fontFamily={fontStack}
-                              textAnchor={centerText ? 'middle' : 'start'}
+                              textAnchor={textAnchor}
                               dominantBaseline="central"
                             >
                               {lineRuns.map((run, j) => (
@@ -2416,6 +2700,44 @@ export const MindMapCanvas = forwardRef<MindMapCanvasHandle, MindMapCanvasProps>
                         </g>
                       );
                     })()}
+
+                    {/* XMind LaTeX Equation rendered via KaTeX */}
+                    {pn.equation && pn.equationHeight > 0 && (
+                      <foreignObject
+                        x={pn.x + padX + inlineMarkersW}
+                        y={equationY}
+                        width={Math.max(24, pn.width - padX * 2 - inlineMarkersW - pn.badgesWidth)}
+                        height={pn.equationHeight}
+                        style={{ overflow: 'visible', cursor: 'pointer' }}
+                        onDoubleClick={(e) => {
+                          e.stopPropagation();
+                          openEquationEditor(pn.id);
+                        }}
+                      >
+                        <div
+                          style={{
+                            color: textColor,
+                            fontSize: `${Math.max(12, Math.round(pn.fontSize * 1.02))}px`,
+                            width: '100%',
+                            height: '100%',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent:
+                              (pn.node.style?.textAlign ?? (isRoot ? 'center' : 'left')) ===
+                              'center'
+                                ? 'center'
+                                : pn.node.style?.textAlign === 'right'
+                                  ? 'flex-end'
+                                  : 'flex-start',
+                            lineHeight: 1.2,
+                          }}
+                          className="[&_.katex-display]:!m-0 [&_.katex-display]:!text-left [&_.katex]:!text-inherit"
+                          dangerouslySetInnerHTML={{
+                            __html: renderEquationHtml(pn.equation, true),
+                          }}
+                        />
+                      </foreignObject>
+                    )}
 
                     {/* Note / Link indicator badges on right of title */}
                     {badgeCount > 0 && (
@@ -2447,8 +2769,8 @@ export const MindMapCanvas = forwardRef<MindMapCanvasHandle, MindMapCanvasProps>
                               width={12}
                               height={12}
                               rx={2.5}
-                              fill={isRoot ? 'rgba(255,255,255,0.22)' : colors.bg}
-                              stroke={isRoot ? 'rgba(255,255,255,0.5)' : colors.border}
+                              fill={isRoot ? 'rgba(255,255,255,0.22)' : sheetTheme.canvasBg}
+                              stroke={isRoot ? 'rgba(255,255,255,0.5)' : sheetTheme.subBorder}
                               strokeWidth={1}
                             />
                             <line x1={3} y1={5} x2={9} y2={5} stroke={textColor} strokeWidth={1.2} strokeLinecap="round" />
@@ -2472,7 +2794,7 @@ export const MindMapCanvas = forwardRef<MindMapCanvasHandle, MindMapCanvasProps>
                               cx={6}
                               cy={6}
                               r={6}
-                              fill={isRoot ? 'rgba(255,255,255,0.25)' : colors.accent}
+                              fill={isRoot ? 'rgba(255,255,255,0.25)' : sheetTheme.accentColor}
                               opacity={isRoot ? 1 : 0.2}
                             />
                             <ExternalLink
@@ -2480,7 +2802,7 @@ export const MindMapCanvas = forwardRef<MindMapCanvasHandle, MindMapCanvasProps>
                               y={2.5}
                               width={7}
                               height={7}
-                              color={isRoot ? '#ffffff' : colors.accent}
+                              color={isRoot ? sheetTheme.rootTextColor : sheetTheme.accentColor}
                             />
                           </g>
                         )}
@@ -2503,15 +2825,15 @@ export const MindMapCanvas = forwardRef<MindMapCanvasHandle, MindMapCanvasProps>
                                   width={lw}
                                   height={18}
                                   rx={9}
-                                  fill={isRoot ? 'rgba(255,255,255,0.2)' : colors.bg}
-                                  stroke={isRoot ? 'rgba(255,255,255,0.35)' : colors.border}
+                                  fill={isRoot ? 'rgba(255,255,255,0.2)' : sheetTheme.subFill}
+                                  stroke={isRoot ? 'rgba(255,255,255,0.35)' : sheetTheme.subBorder}
                                   strokeWidth={1}
                                 />
                                 <text
                                   x={lx + lw / 2}
                                   y={ly + 12.5}
                                   textAnchor="middle"
-                                  fill={isRoot ? '#ffffff' : colors.muted}
+                                  fill={isRoot ? sheetTheme.rootTextColor : sheetTheme.mutedColor}
                                   fontSize={10.5}
                                   fontFamily={fontStack}
                                 >
@@ -2561,7 +2883,7 @@ export const MindMapCanvas = forwardRef<MindMapCanvasHandle, MindMapCanvasProps>
                                 width={3.5}
                                 height={gripH}
                                 rx={1.75}
-                                fill={colors.accent}
+                                fill={sheetTheme.accentColor}
                                 opacity={isResizingWidth ? 1 : 0.85}
                               />
                             </g>
@@ -2590,7 +2912,7 @@ export const MindMapCanvas = forwardRef<MindMapCanvasHandle, MindMapCanvasProps>
                                 width={3.5}
                                 height={gripH}
                                 rx={1.75}
-                                fill={colors.accent}
+                                fill={sheetTheme.accentColor}
                                 opacity={isResizingWidth ? 1 : 0.85}
                               />
                             </g>
@@ -2640,8 +2962,8 @@ export const MindMapCanvas = forwardRef<MindMapCanvasHandle, MindMapCanvasProps>
                           width={pn.node.collapsed ? 22 : 16}
                           height={18}
                           rx={9}
-                          fill={pn.node.collapsed ? pn.branchColor || colors.accent : colors.sidebar}
-                          stroke={pn.node.collapsed ? pn.branchColor || colors.accent : colors.border}
+                          fill={pn.node.collapsed ? pn.branchColor || sheetTheme.accentColor : sheetTheme.mainFill}
+                          stroke={pn.node.collapsed ? pn.branchColor || sheetTheme.accentColor : sheetTheme.mainBorder}
                           strokeWidth={1.25}
                         />
                         <text
@@ -2650,7 +2972,7 @@ export const MindMapCanvas = forwardRef<MindMapCanvasHandle, MindMapCanvasProps>
                           textAnchor="middle"
                           fontSize={10}
                           fontWeight={700}
-                          fill={pn.node.collapsed ? '#ffffff' : colors.text}
+                          fill={pn.node.collapsed ? '#ffffff' : sheetTheme.textColor}
                           fontFamily={fontStack}
                         >
                           {pn.node.collapsed ? String(pn.hiddenCount) : '−'}
@@ -2813,6 +3135,106 @@ export const MindMapCanvas = forwardRef<MindMapCanvasHandle, MindMapCanvasProps>
                 className="absolute z-30 select-text whitespace-pre-wrap break-words border-2 border-oc-accent px-3 py-1.5 leading-snug shadow-2xl outline-none"
               />
             </>
+          );
+        })()}
+
+        {/* Floating In-Canvas LaTeX Equation Editor */}
+        {editingEqId && (() => {
+          const eqNode = layoutResult.nodes.find((n) => n.id === editingEqId);
+          if (!eqNode) return null;
+          const containerW = containerRef.current?.clientWidth ?? 900;
+          const containerH = containerRef.current?.clientHeight ?? 600;
+          const popW = 380;
+          const rawLeft = view.x + eqNode.x * view.zoom;
+          const rawTop = view.y + (eqNode.y + eqNode.height) * view.zoom + 10;
+          const popLeft = Math.max(12, Math.min(rawLeft, containerW - popW - 12));
+          const popTop =
+            rawTop + 210 > containerH
+              ? Math.max(12, view.y + eqNode.y * view.zoom - 210)
+              : rawTop;
+          return (
+            <div
+              data-equation-editor="true"
+              style={{ left: `${popLeft}px`, top: `${popTop}px`, width: `${popW}px` }}
+              onPointerDown={(e) => e.stopPropagation()}
+              onMouseDown={(e) => e.stopPropagation()}
+              onClick={(e) => e.stopPropagation()}
+              onDoubleClick={(e) => e.stopPropagation()}
+              onContextMenu={(e) => e.stopPropagation()}
+              className="absolute z-40 rounded-2xl border border-oc-border bg-oc-sidebar/95 p-3 shadow-2xl ring-1 ring-black/10 backdrop-blur dark:ring-white/10"
+            >
+              <div className="mb-1.5 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-oc-text">
+                  <Sigma className="h-3.5 w-3.5 text-oc-accent" />
+                  <span>{mw.equation}</span>
+                </div>
+                <span className="text-[10px] text-oc-muted">{mw.equationHint}</span>
+              </div>
+
+              <textarea
+                ref={eqTextareaRef}
+                rows={3}
+                data-equation-input="true"
+                value={eqDraft}
+                onChange={(e) => setEqDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  e.stopPropagation();
+                  if (e.nativeEvent.isComposing) return;
+                  if (e.key === 'Escape') {
+                    e.preventDefault();
+                    cancelEquationEdit();
+                  } else if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault();
+                    commitEquationEdit();
+                  }
+                }}
+                placeholder={mw.equationPlaceholder}
+                className="w-full resize-y rounded-lg border border-oc-border bg-oc-bg px-2.5 py-2 font-mono text-xs text-oc-text outline-none placeholder:font-sans placeholder:text-oc-muted/65 focus:border-oc-accent focus:ring-2 focus:ring-oc-accent/20"
+              />
+
+              <div className="mt-2 min-h-[42px] max-h-[120px] overflow-auto rounded-lg border border-oc-border bg-oc-bg px-3 py-2 text-oc-text [&_.katex-display]:!m-0">
+                {eqDraft.trim() ? (
+                  <div
+                    dangerouslySetInnerHTML={{
+                      __html: renderEquationHtml(eqDraft, true),
+                    }}
+                  />
+                ) : (
+                  <span className="text-[11px] text-oc-muted/65">{mw.equationPlaceholder}</span>
+                )}
+              </div>
+
+              <div className="mt-2.5 flex items-center justify-between gap-2">
+                <div>
+                  {eqNode.equation && (
+                    <button
+                      type="button"
+                      onClick={() => commitEquationEdit('')}
+                      className="rounded-lg px-2 py-1 text-[11px] font-medium text-rose-500 transition hover:bg-rose-500/10"
+                    >
+                      {mw.equationClear}
+                    </button>
+                  )}
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={cancelEquationEdit}
+                    className="rounded-lg border border-oc-border bg-oc-bg px-2.5 py-1 text-[11px] font-medium text-oc-text transition hover:bg-oc-elevated"
+                  >
+                    {mw.equationCancel}
+                  </button>
+                  <button
+                    type="button"
+                    data-equation-save="true"
+                    onClick={() => commitEquationEdit()}
+                    className="rounded-lg bg-oc-accent px-3 py-1 text-[11px] font-medium text-white transition hover:bg-oc-accent-hover"
+                  >
+                    {mw.equationSave}
+                  </button>
+                </div>
+              </div>
+            </div>
           );
         })()}
 
@@ -2982,7 +3404,10 @@ export const MindMapCanvas = forwardRef<MindMapCanvasHandle, MindMapCanvasProps>
             </div>
           )}
 
-          <div className="pointer-events-auto flex max-w-full items-center gap-1 overflow-x-auto rounded-2xl border border-oc-border bg-oc-sidebar/92 px-2 py-1.5 shadow-xl backdrop-blur">
+          <div
+            data-canvas-floating-toolbar="true"
+            className="pointer-events-auto flex max-w-full items-center gap-1 overflow-x-auto rounded-2xl border border-oc-border bg-oc-sidebar/95 px-2 py-1.5 shadow-2xl ring-1 ring-black/10 backdrop-blur dark:ring-white/10"
+          >
           {/* Zoom Controls */}
           <button
             type="button"

@@ -1,9 +1,15 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
+  AlignCenter,
+  AlignLeft,
+  AlignRight,
+  ChevronDown,
+  ChevronRight,
   ExternalLink,
   ImagePlus,
   Loader2,
   Maximize2,
+  Palette,
   RotateCcw,
   SlidersHorizontal,
   Trash2,
@@ -11,10 +17,24 @@ import {
 } from 'lucide-react';
 import { useI18n } from '../../i18n';
 import { resolveAssetUrl } from '../../services/api';
+import { useAppStore } from '../../stores/useAppStore';
+import { getThemePreset } from '../../themes/presets';
+import { BranchShapeIcon, getBranchShapeLabel } from './BranchShapeIcon';
+import { buildEquationPatch, getNodeEquation, renderEquationHtml } from './equation';
 import { MarkerIcon } from './MarkerIcon';
 import { getEffectiveRuns, hasRichFormatting } from './richText';
+import {
+  CANVAS_BG_SWATCHES,
+  getMapThemePresetLabel,
+  hasXMindNativeTheme,
+  LINE_COLOR_SWATCHES,
+  MINDMAP_THEME_PRESETS,
+  resolveFollowAppTheme,
+  resolveXMindNativePreviewTheme,
+  ROOT_FILL_SWATCHES,
+  type EffectiveSheetTheme,
+} from './sheetThemes';
 import { toggleTopicStyleFlag } from './treeOps';
-import { BranchShapeIcon, getBranchShapeLabel } from './BranchShapeIcon';
 import {
   BRANCH_COLOR_SWATCHES,
   BRANCH_SHAPES,
@@ -23,9 +43,47 @@ import {
   PRIORITY_MARKERS,
   PROGRESS_MARKERS,
   STATUS_MARKERS,
+  type BranchShape,
+  type MindMapLayout,
+  type MindMapSheet,
+  type SheetNodeStyleMode,
+  type SheetTheme,
+  type SheetThemePresetId,
   type TopicNode,
   type TopicStyle,
 } from './types';
+
+function ThemeCardPreview({
+  canvasBg,
+  rootFill,
+  lineColor,
+  subFill,
+}: {
+  canvasBg: string;
+  rootFill: string;
+  lineColor: string;
+  subFill: string;
+}) {
+  return (
+    <div
+      style={{ backgroundColor: canvasBg }}
+      className="relative flex h-10 w-full items-center justify-center overflow-hidden rounded-md border border-black/10"
+    >
+      <svg viewBox="0 0 80 34" className="h-full w-full" aria-hidden="true">
+        <path
+          d="M36 17 C45 17, 46 9, 55 9 M36 17 C45 17, 46 25, 55 25"
+          fill="none"
+          stroke={lineColor}
+          strokeWidth="1.6"
+          strokeLinecap="round"
+        />
+        <rect x="10" y="11" width="26" height="12" rx="4" fill={rootFill} />
+        <rect x="54" y="6" width="16" height="6" rx="2.5" fill={subFill} stroke={lineColor} strokeOpacity="0.35" strokeWidth="0.8" />
+        <rect x="54" y="22" width="16" height="6" rx="2.5" fill={subFill} stroke={lineColor} strokeOpacity="0.35" strokeWidth="0.8" />
+      </svg>
+    </div>
+  );
+}
 
 function cleanStyle(next: TopicStyle): TopicStyle | undefined {
   if (!next.fill) delete next.fill;
@@ -34,6 +92,7 @@ function cleanStyle(next: TopicStyle): TopicStyle | undefined {
   if (!next.fontSize) delete next.fontSize;
   if (!next.width) delete next.width;
   if (!next.branchShape) delete next.branchShape;
+  if (!next.textAlign) delete next.textAlign;
   return Object.keys(next).length > 0 ? next : undefined;
 }
 
@@ -41,12 +100,19 @@ interface NodeInspectorProps {
   node: TopicNode | null;
   nodeDepth?: number;
   selectedNodes?: TopicNode[];
+  sheet?: MindMapSheet | null;
+  sheetTheme?: EffectiveSheetTheme | null;
+  rainbowBranches?: boolean;
   width: number;
   uploading?: boolean;
   onUpdateNode: (patch: Partial<TopicNode>) => void;
   onUpdateTextField?: (patch: Partial<TopicNode>, coalesceKey: string) => void;
   onBatchUpdate?: (updater: (n: TopicNode) => TopicNode) => void;
   onBatchDelete?: () => void;
+  onChangeLayout?: (layout: MindMapLayout) => void;
+  onChangeBranchShape?: (shape: BranchShape | undefined) => void;
+  onToggleRainbow?: () => void;
+  onUpdateSheetTheme?: (updater: (prev: SheetTheme | undefined) => SheetTheme | undefined) => void;
   onUploadImage: () => void;
   onOpenImage: (url: string, alt: string) => void;
   onClose: () => void;
@@ -56,21 +122,40 @@ export function NodeInspector({
   node,
   nodeDepth,
   selectedNodes,
+  sheet = null,
+  sheetTheme = null,
+  rainbowBranches = false,
   width,
   uploading = false,
   onUpdateNode,
   onUpdateTextField,
   onBatchUpdate,
   onBatchDelete,
+  onChangeLayout,
+  onChangeBranchShape,
+  onToggleRainbow,
+  onUpdateSheetTheme,
   onUploadImage,
   onOpenImage,
   onClose,
 }: NodeInspectorProps) {
   const { messages, t } = useI18n();
   const mw = messages.mindmapWorkspace;
+  const activePresetId = useAppStore((s) => s.activePresetId);
+  const appPreset = getThemePreset(activePresetId);
   const [labelDraft, setLabelDraft] = useState('');
+  const [manualTab, setManualTab] = useState<'node' | 'map' | null>(null);
+  const [markersOpen, setMarkersOpen] = useState(false);
+
+  useEffect(() => {
+    setManualTab(null);
+  }, [sheet?.id]);
 
   const isBatch = Boolean(selectedNodes && selectedNodes.length > 1 && onBatchUpdate);
+  const activeTab: 'node' | 'map' =
+    !sheet || !sheetTheme
+      ? 'node'
+      : manualTab ?? (node || isBatch ? 'node' : 'map');
   const updateText = (patch: Partial<TopicNode>, fieldKey: string) => {
     if (onUpdateTextField && node) {
       onUpdateTextField(patch, `inspector-${fieldKey}:${node.id}`);
@@ -176,11 +261,42 @@ export function NodeInspector({
         style={{ '--mm-inspector-w': `${width}px` } as React.CSSProperties}
         className="absolute inset-y-0 right-0 z-30 flex w-80 max-w-[88vw] shrink-0 flex-col border-l border-oc-border bg-oc-sidebar shadow-2xl md:static md:z-auto md:w-[var(--mm-inspector-w)] md:shadow-none"
       >
-        <div className="flex shrink-0 items-center justify-between border-b border-oc-border px-3.5 py-2.5">
-          <div className="flex items-center gap-2 text-xs font-semibold text-oc-text">
-            <SlidersHorizontal className="h-3.5 w-3.5 text-oc-accent" />
-            <span>{mw.inspector}</span>
-          </div>
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-oc-border px-3 py-2">
+          {sheet && sheetTheme ? (
+            <div className="flex items-center rounded-lg bg-oc-bg p-0.5 text-[11px]">
+              <button
+                type="button"
+                data-inspector-tab="node"
+                onClick={() => setManualTab('node')}
+                className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-medium transition ${
+                  activeTab === 'node'
+                    ? 'bg-oc-accent text-white shadow-sm'
+                    : 'text-oc-muted hover:text-oc-text'
+                }`}
+              >
+                <SlidersHorizontal className="h-3 w-3" />
+                <span>{mw.inspectorTabNode}</span>
+              </button>
+              <button
+                type="button"
+                data-inspector-tab="map"
+                onClick={() => setManualTab('map')}
+                className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-medium transition ${
+                  activeTab === 'map'
+                    ? 'bg-oc-accent text-white shadow-sm'
+                    : 'text-oc-muted hover:text-oc-text'
+                }`}
+              >
+                <Palette className="h-3 w-3" />
+                <span>{mw.inspectorTabMap}</span>
+              </button>
+            </div>
+          ) : (
+            <div className="flex items-center gap-2 text-xs font-semibold text-oc-text">
+              <SlidersHorizontal className="h-3.5 w-3.5 text-oc-accent" />
+              <span>{mw.inspector}</span>
+            </div>
+          )}
           <button
             type="button"
             onClick={onClose}
@@ -192,63 +308,474 @@ export function NodeInspector({
         </div>
 
         <div className="min-h-0 flex-1 overflow-y-auto px-3.5 py-3.5">
-          {isBatch && selectedNodes ? (
+          {activeTab === 'map' && sheet && sheetTheme ? (
+            <div data-inspector-map-panel="true" className="space-y-5">
+              {/* Map Theme Presets */}
+              <section className="space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-semibold text-oc-muted">{mw.mapTheme}</span>
+                  {sheetTheme.hasCustomOverrides && onUpdateSheetTheme && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onUpdateSheetTheme((prev) => ({
+                          preset: sheetTheme.presetId,
+                          showGrid: prev?.showGrid,
+                        }))
+                      }
+                      className="flex items-center gap-1 text-[10px] text-oc-muted hover:text-oc-accent"
+                    >
+                      <RotateCcw className="h-2.5 w-2.5" />
+                      <span>{mw.mapResetTheme}</span>
+                    </button>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  {(() => {
+                    const followPreview = resolveFollowAppTheme(appPreset);
+                    const nativeAvailable = hasXMindNativeTheme(sheet);
+                    const nativePreview = nativeAvailable
+                      ? resolveXMindNativePreviewTheme(sheet)
+                      : null;
+                    const cards: Array<{
+                      id: SheetThemePresetId;
+                      label: string;
+                      canvasBg: string;
+                      rootFill: string;
+                      lineColor: string;
+                      subFill: string;
+                    }> = [
+                      {
+                        id: 'follow-app',
+                        label: mw.mapThemeFollowApp,
+                        canvasBg: followPreview.canvasBg,
+                        rootFill: followPreview.rootFill,
+                        lineColor: followPreview.lineColor,
+                        subFill: followPreview.mainFill,
+                      },
+                      ...(nativePreview
+                        ? [
+                            {
+                              id: 'xmind-native' as const,
+                              label: mw.mapThemeXMindNative,
+                              canvasBg: nativePreview.canvasBg,
+                              rootFill: nativePreview.rootFill,
+                              lineColor: nativePreview.lineColor,
+                              subFill: nativePreview.mainFill,
+                            },
+                          ]
+                        : []),
+                      ...MINDMAP_THEME_PRESETS.map((p) => ({
+                        id: p.id,
+                        label: getMapThemePresetLabel(p.id, mw),
+                        canvasBg: p.canvasBg,
+                        rootFill: p.rootFill,
+                        lineColor: p.lineColor,
+                        subFill: p.mainFill,
+                      })),
+                    ];
+                    return cards.map((card) => {
+                      const active = sheetTheme.presetId === card.id;
+                      return (
+                        <button
+                          key={card.id}
+                          type="button"
+                          data-map-theme-preset={card.id}
+                          onClick={() =>
+                            onUpdateSheetTheme?.((prev) => ({
+                              preset: card.id,
+                              showGrid: prev?.showGrid,
+                            }))
+                          }
+                          className={`flex flex-col gap-1.5 rounded-xl border p-1.5 text-left transition ${
+                            active
+                              ? 'border-oc-accent bg-oc-accent/10 ring-1 ring-oc-accent/40'
+                              : 'border-oc-border bg-oc-bg hover:border-oc-accent/60 hover:bg-oc-elevated'
+                          }`}
+                        >
+                          <ThemeCardPreview
+                            canvasBg={card.canvasBg}
+                            rootFill={card.rootFill}
+                            lineColor={card.lineColor}
+                            subFill={card.subFill}
+                          />
+                          <span
+                            className={`truncate px-0.5 text-[10px] font-medium ${
+                              active ? 'text-oc-accent' : 'text-oc-text'
+                            }`}
+                          >
+                            {card.label}
+                          </span>
+                        </button>
+                      );
+                    });
+                  })()}
+                </div>
+              </section>
+
+              {/* Canvas Colors */}
+              {onUpdateSheetTheme && (
+                <section className="space-y-3">
+                  <div>
+                    <div className="mb-1.5 flex items-center justify-between text-[10px]">
+                      <span className="text-oc-muted">{mw.mapCanvasBg}</span>
+                      <span className="font-mono text-oc-muted">{sheetTheme.canvasBg}</span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {CANVAS_BG_SWATCHES.map((hex) => (
+                        <button
+                          key={hex}
+                          type="button"
+                          onClick={() =>
+                            onUpdateSheetTheme((prev) => ({
+                              ...(prev ?? { preset: sheetTheme.presetId }),
+                              canvasBg: hex,
+                            }))
+                          }
+                          style={{ backgroundColor: hex }}
+                          className={`h-5 w-5 rounded-full border transition ${
+                            sheetTheme.canvasBg.toUpperCase() === hex.toUpperCase()
+                              ? 'scale-110 border-oc-accent ring-2 ring-oc-accent/40'
+                              : 'border-oc-border hover:scale-105'
+                          }`}
+                          title={hex}
+                        />
+                      ))}
+                      <input
+                        type="color"
+                        data-map-canvas-bg-picker="true"
+                        value={sheetTheme.canvasBg.slice(0, 7)}
+                        onChange={(e) =>
+                          onUpdateSheetTheme((prev) => ({
+                            ...(prev ?? { preset: sheetTheme.presetId }),
+                            canvasBg: e.target.value.toUpperCase(),
+                          }))
+                        }
+                        className="h-5 w-6 cursor-pointer rounded border border-oc-border bg-transparent p-0"
+                        title={mw.mapCanvasBg}
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <div className="mb-1.5 flex items-center justify-between text-[10px]">
+                      <span className="text-oc-muted">{mw.mapRootFill}</span>
+                      <span className="font-mono text-oc-muted">{sheetTheme.rootFill}</span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {ROOT_FILL_SWATCHES.map((hex) => (
+                        <button
+                          key={hex}
+                          type="button"
+                          onClick={() =>
+                            onUpdateSheetTheme((prev) => ({
+                              ...(prev ?? { preset: sheetTheme.presetId }),
+                              rootFill: hex,
+                            }))
+                          }
+                          style={{ backgroundColor: hex }}
+                          className={`h-5 w-5 rounded-full border transition ${
+                            sheetTheme.rootFill.toUpperCase() === hex.toUpperCase()
+                              ? 'scale-110 border-oc-accent ring-2 ring-oc-accent/40'
+                              : 'border-oc-border hover:scale-105'
+                          }`}
+                          title={hex}
+                        />
+                      ))}
+                      <input
+                        type="color"
+                        value={sheetTheme.rootFill.slice(0, 7)}
+                        onChange={(e) =>
+                          onUpdateSheetTheme((prev) => ({
+                            ...(prev ?? { preset: sheetTheme.presetId }),
+                            rootFill: e.target.value.toUpperCase(),
+                          }))
+                        }
+                        className="h-5 w-6 cursor-pointer rounded border border-oc-border bg-transparent p-0"
+                        title={mw.mapRootFill}
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <div className="mb-1.5 flex items-center justify-between text-[10px]">
+                      <span className="text-oc-muted">{mw.mapLineColor}</span>
+                      <span className="font-mono text-oc-muted">{sheetTheme.lineColor}</span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {LINE_COLOR_SWATCHES.map((hex) => (
+                        <button
+                          key={hex}
+                          type="button"
+                          onClick={() =>
+                            onUpdateSheetTheme((prev) => ({
+                              ...(prev ?? { preset: sheetTheme.presetId }),
+                              lineColor: hex,
+                            }))
+                          }
+                          style={{ backgroundColor: hex }}
+                          className={`h-5 w-5 rounded-full border transition ${
+                            sheetTheme.lineColor.toUpperCase() === hex.toUpperCase()
+                              ? 'scale-110 border-oc-accent ring-2 ring-oc-accent/40'
+                              : 'border-oc-border hover:scale-105'
+                          }`}
+                          title={hex}
+                        />
+                      ))}
+                      <input
+                        type="color"
+                        value={sheetTheme.lineColor.slice(0, 7)}
+                        onChange={(e) =>
+                          onUpdateSheetTheme((prev) => ({
+                            ...(prev ?? { preset: sheetTheme.presetId }),
+                            lineColor: e.target.value.toUpperCase(),
+                          }))
+                        }
+                        className="h-5 w-6 cursor-pointer rounded border border-oc-border bg-transparent p-0"
+                        title={mw.mapLineColor}
+                      />
+                    </div>
+                  </div>
+                </section>
+              )}
+
+              {/* Node Style Mode */}
+              {onUpdateSheetTheme && (
+                <section className="space-y-1.5">
+                  <span className="block text-[11px] font-semibold text-oc-muted">
+                    {mw.mapNodeStyle}
+                  </span>
+                  <div className="grid grid-cols-3 rounded-lg bg-oc-bg p-0.5 text-[11px]">
+                    {(
+                      [
+                        { id: 'auto', label: mw.mapNodeStyleAuto },
+                        { id: 'boxed', label: mw.mapNodeStyleBoxed },
+                        { id: 'borderless', label: mw.mapNodeStyleBorderless },
+                      ] as Array<{ id: SheetNodeStyleMode; label: string }>
+                    ).map((opt) => {
+                      const active = (sheet.theme?.nodeStyle ?? 'auto') === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          data-map-node-style={opt.id}
+                          onClick={() =>
+                            onUpdateSheetTheme((prev) => {
+                              const next: SheetTheme = {
+                                ...(prev ?? { preset: sheetTheme.presetId }),
+                              };
+                              if (opt.id === 'auto') delete next.nodeStyle;
+                              else next.nodeStyle = opt.id;
+                              return next;
+                            })
+                          }
+                          className={`rounded-md px-2 py-1 font-medium transition ${
+                            active
+                              ? 'bg-oc-accent text-white shadow-sm'
+                              : 'text-oc-muted hover:text-oc-text'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </section>
+              )}
+
+              {/* Sheet Structure */}
+              {onChangeLayout && (
+                <section className="space-y-1.5">
+                  <span className="block text-[11px] font-semibold text-oc-muted">
+                    {mw.mapStructure}
+                  </span>
+                  <div className="grid grid-cols-3 rounded-lg bg-oc-bg p-0.5 text-[11px]">
+                    {(
+                      [
+                        { id: 'logic-right', label: mw.layoutLogicRight },
+                        { id: 'mindmap', label: mw.layoutMindmap },
+                        { id: 'org-down', label: mw.layoutOrgDown },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => onChangeLayout(opt.id)}
+                        className={`truncate rounded-md px-1.5 py-1 font-medium transition ${
+                          sheet.layout === opt.id
+                            ? 'bg-oc-accent text-white shadow-sm'
+                            : 'text-oc-muted hover:text-oc-text'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </section>
+              )}
+
+              {/* Sheet Branch Shape */}
+              {onChangeBranchShape && (
+                <section className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-semibold text-oc-muted">{mw.branchShape}</span>
+                    {sheet.branchShape && (
+                      <button
+                        type="button"
+                        onClick={() => onChangeBranchShape(undefined)}
+                        className="flex items-center gap-1 text-[10px] text-oc-muted hover:text-oc-accent"
+                      >
+                        <RotateCcw className="h-2.5 w-2.5" />
+                        <span>{mw.resetBranchShape}</span>
+                      </button>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-4 gap-1.5">
+                    {BRANCH_SHAPES.map((shape) => {
+                      const active = sheet.branchShape === shape;
+                      return (
+                        <button
+                          key={shape}
+                          type="button"
+                          onClick={() => onChangeBranchShape(active ? undefined : shape)}
+                          title={getBranchShapeLabel(shape, mw)}
+                          className={`flex h-9 items-center justify-center rounded-lg border transition ${
+                            active
+                              ? 'border-oc-accent bg-oc-accent/15 text-oc-accent ring-1 ring-oc-accent/40'
+                              : 'border-oc-border bg-oc-bg text-oc-text hover:border-oc-accent/60 hover:bg-oc-elevated'
+                          }`}
+                        >
+                          <BranchShapeIcon shape={shape} className="h-4 w-5" />
+                        </button>
+                      );
+                    })}
+                  </div>
+                </section>
+              )}
+
+              {/* Branch Color Mode & Grid Toggle */}
+              <section className="space-y-2 border-t border-oc-border pt-3">
+                {onToggleRainbow && (
+                  <button
+                    type="button"
+                    onClick={onToggleRainbow}
+                    className="flex w-full items-center justify-between rounded-lg border border-oc-border bg-oc-bg px-2.5 py-2 text-xs text-oc-text transition hover:bg-oc-elevated"
+                  >
+                    <span>{mw.mapBranchColorMode}</span>
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
+                        rainbowBranches
+                          ? 'bg-oc-accent/15 text-oc-accent'
+                          : 'bg-oc-elevated text-oc-muted'
+                      }`}
+                    >
+                      {rainbowBranches ? mw.rainbowBranches : mw.monochromeBranches}
+                    </span>
+                  </button>
+                )}
+
+                {onUpdateSheetTheme && (
+                  <button
+                    type="button"
+                    data-map-grid-toggle="true"
+                    onClick={() =>
+                      onUpdateSheetTheme((prev) => ({
+                        ...(prev ?? { preset: sheetTheme.presetId }),
+                        showGrid: !sheetTheme.showGrid,
+                      }))
+                    }
+                    className="flex w-full items-center justify-between rounded-lg border border-oc-border bg-oc-bg px-2.5 py-2 text-xs text-oc-text transition hover:bg-oc-elevated"
+                  >
+                    <span>{mw.mapShowGrid}</span>
+                    <span
+                      className={`relative h-4 w-7 rounded-full transition ${
+                        sheetTheme.showGrid ? 'bg-oc-accent' : 'bg-oc-border'
+                      }`}
+                    >
+                      <span
+                        className={`absolute top-0.5 h-3 w-3 rounded-full bg-white transition-all ${
+                          sheetTheme.showGrid ? 'left-3.5' : 'left-0.5'
+                        }`}
+                      />
+                    </span>
+                  </button>
+                )}
+              </section>
+            </div>
+          ) : isBatch && selectedNodes ? (
             <div className="space-y-5">
               <div className="rounded-xl border border-oc-accent/35 bg-oc-accent/10 px-3 py-2.5 text-xs font-semibold text-oc-accent">
                 {t(mw.batchSelected, { count: selectedNodes.length })}
               </div>
 
-              {/* Batch Markers */}
-              <section className="space-y-2.5">
-                <span className="block text-[11px] font-semibold text-oc-muted">{mw.markers}</span>
-                <div>
-                  <span className="mb-1 block text-[10px] text-oc-muted">{mw.markerPriority}</span>
-                  <div className="flex flex-wrap gap-1">
-                    {PRIORITY_MARKERS.map((mid) => (
-                      <button
-                        key={mid}
-                        type="button"
-                        onClick={() => batchToggleMarker(mid, 'priority-')}
-                        className="rounded-md p-1 transition hover:bg-oc-elevated"
-                        title={mid}
-                      >
-                        <MarkerIcon markerId={mid} size={18} />
-                      </button>
-                    ))}
+              {/* Batch Markers (collapsed by default) */}
+              <section className="rounded-lg border border-oc-border bg-oc-bg px-2.5 py-2">
+                <button
+                  type="button"
+                  onClick={() => setMarkersOpen((v) => !v)}
+                  aria-expanded={markersOpen}
+                  className="flex w-full items-center justify-between gap-2 text-left"
+                >
+                  <span className="text-[11px] font-semibold text-oc-muted">{mw.markers}</span>
+                  {markersOpen ? (
+                    <ChevronDown className="h-3.5 w-3.5 shrink-0 text-oc-muted" />
+                  ) : (
+                    <ChevronRight className="h-3.5 w-3.5 shrink-0 text-oc-muted" />
+                  )}
+                </button>
+                {markersOpen && (
+                  <div className="mt-2.5 space-y-2.5">
+                    <div>
+                      <span className="mb-1 block text-[10px] text-oc-muted">{mw.markerPriority}</span>
+                      <div className="flex flex-wrap gap-1">
+                        {PRIORITY_MARKERS.map((mid) => (
+                          <button
+                            key={mid}
+                            type="button"
+                            onClick={() => batchToggleMarker(mid, 'priority-')}
+                            className="rounded-md p-1 transition hover:bg-oc-elevated"
+                            title={mid}
+                          >
+                            <MarkerIcon markerId={mid} size={18} />
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <div>
+                      <span className="mb-1 block text-[10px] text-oc-muted">{mw.markerProgress}</span>
+                      <div className="flex flex-wrap gap-1">
+                        {PROGRESS_MARKERS.map((mid) => (
+                          <button
+                            key={mid}
+                            type="button"
+                            onClick={() => batchToggleMarker(mid, 'task-')}
+                            className="rounded-md p-1 transition hover:bg-oc-elevated"
+                            title={mid}
+                          >
+                            <MarkerIcon markerId={mid} size={18} />
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <div>
+                      <span className="mb-1 block text-[10px] text-oc-muted">{mw.markerStatus}</span>
+                      <div className="flex flex-wrap gap-1">
+                        {STATUS_MARKERS.map((mid) => (
+                          <button
+                            key={mid}
+                            type="button"
+                            onClick={() => batchToggleMarker(mid)}
+                            className="rounded-md p-1 transition hover:bg-oc-elevated"
+                            title={mid}
+                          >
+                            <MarkerIcon markerId={mid} size={18} />
+                          </button>
+                        ))}
+                      </div>
+                    </div>
                   </div>
-                </div>
-                <div>
-                  <span className="mb-1 block text-[10px] text-oc-muted">{mw.markerProgress}</span>
-                  <div className="flex flex-wrap gap-1">
-                    {PROGRESS_MARKERS.map((mid) => (
-                      <button
-                        key={mid}
-                        type="button"
-                        onClick={() => batchToggleMarker(mid, 'task-')}
-                        className="rounded-md p-1 transition hover:bg-oc-elevated"
-                        title={mid}
-                      >
-                        <MarkerIcon markerId={mid} size={18} />
-                      </button>
-                    ))}
-                  </div>
-                </div>
-                <div>
-                  <span className="mb-1 block text-[10px] text-oc-muted">{mw.markerStatus}</span>
-                  <div className="flex flex-wrap gap-1">
-                    {STATUS_MARKERS.map((mid) => (
-                      <button
-                        key={mid}
-                        type="button"
-                        onClick={() => batchToggleMarker(mid)}
-                        className="rounded-md p-1 transition hover:bg-oc-elevated"
-                        title={mid}
-                      >
-                        <MarkerIcon markerId={mid} size={18} />
-                      </button>
-                    ))}
-                  </div>
-                </div>
+                )}
               </section>
 
               {/* Batch Label */}
@@ -330,6 +857,37 @@ export function NodeInspector({
                     onChange={(e) => batchUpdateStyle({ width: Number(e.target.value) })}
                     className="h-1.5 w-full cursor-pointer accent-[var(--oc-accent)]"
                   />
+                </div>
+                <div className="rounded-lg border border-oc-border bg-oc-bg px-2.5 py-2">
+                  <div className="mb-1.5 flex items-center justify-between text-[10px]">
+                    <span className="text-oc-muted">{mw.textAlign}</span>
+                  </div>
+                  <div className="grid grid-cols-3 gap-1">
+                    {(
+                      [
+                        { id: 'left', label: mw.alignLeft, Icon: AlignLeft },
+                        { id: 'center', label: mw.alignCenter, Icon: AlignCenter },
+                        { id: 'right', label: mw.alignRight, Icon: AlignRight },
+                      ] as const
+                    ).map(({ id, label, Icon }) => {
+                      const active = selectedNodes.every((n) => n.style?.textAlign === id);
+                      return (
+                        <button
+                          key={id}
+                          type="button"
+                          title={label}
+                          onClick={() => batchUpdateStyle({ textAlign: active ? undefined : id })}
+                          className={`flex items-center justify-center rounded-md border py-1.5 transition ${
+                            active
+                              ? 'border-oc-accent bg-oc-accent/15 text-oc-accent'
+                              : 'border-oc-border bg-oc-sidebar text-oc-muted hover:bg-oc-elevated hover:text-oc-text'
+                          }`}
+                        >
+                          <Icon className="h-3.5 w-3.5" />
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
               </section>
 
@@ -506,13 +1064,56 @@ export function NodeInspector({
                 />
               </section>
 
+              {/* LaTeX Equation (XMind org.xmind.ui.mathJax compatible) */}
+              {(() => {
+                const eqValue = getNodeEquation(node);
+                return (
+                  <section className="space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <label className="block text-[11px] font-semibold text-oc-muted">
+                        {mw.equation}
+                      </label>
+                      {eqValue && (
+                        <button
+                          type="button"
+                          onClick={() => onUpdateNode(buildEquationPatch(node, ''))}
+                          className="flex items-center gap-1 text-[10px] text-oc-muted hover:text-rose-500"
+                        >
+                          <RotateCcw className="h-2.5 w-2.5" />
+                          <span>{mw.equationClear}</span>
+                        </button>
+                      )}
+                    </div>
+                    <textarea
+                      rows={2}
+                      data-inspector-equation="true"
+                      value={eqValue}
+                      onChange={(e) =>
+                        updateText(buildEquationPatch(node, e.target.value), 'equation')
+                      }
+                      placeholder={mw.equationPlaceholder}
+                      className="w-full resize-y rounded-lg border border-oc-border bg-oc-bg px-2.5 py-1.5 font-mono text-[11px] text-oc-text outline-none placeholder:font-sans placeholder:text-oc-muted/65 focus:border-oc-accent focus:ring-2 focus:ring-oc-accent/20"
+                    />
+                    {eqValue && (
+                      <div
+                        data-inspector-equation-preview="true"
+                        className="overflow-x-auto rounded-lg border border-oc-border bg-oc-bg px-2.5 py-2 text-oc-text [&_.katex-display]:!m-0"
+                        dangerouslySetInnerHTML={{
+                          __html: renderEquationHtml(eqValue, true),
+                        }}
+                      />
+                    )}
+                  </section>
+                );
+              })()}
+
               {/* Lossless Single Image */}
               <section>
                 <div className="mb-1.5 flex items-center justify-between">
                   <span className="text-[11px] font-semibold text-oc-muted">{mw.nodeImage}</span>
                   {uploading && <Loader2 className="h-3.5 w-3.5 animate-spin text-oc-accent" />}
                 </div>
-                {node.image?.assetHash ? (
+                {node.image?.assetHash && !getNodeEquation(node) ? (
                   <div className="space-y-2">
                     <div
                       onClick={() => onOpenImage(origUrl, node.image?.origName || node.title)}
@@ -556,7 +1157,7 @@ export function NodeInspector({
                       const rh = img.height || 200;
                       const defaultW = Math.max(
                         64,
-                        Math.round(rw * Math.min(1, 240 / Math.max(1, rw), 160 / Math.max(1, rh)))
+                        Math.round(rw * Math.min(1, 280 / Math.max(1, rw), 180 / Math.max(1, rh)))
                       );
                       const currentW = img.displayWidth ?? defaultW;
                       return (
@@ -626,81 +1227,109 @@ export function NodeInspector({
                 </p>
               </section>
 
-              {/* XMind Markers */}
-              <section className="space-y-2.5">
-                <span className="block text-[11px] font-semibold text-oc-muted">{mw.markers}</span>
+              {/* XMind Markers (collapsed by default) */}
+              <section className="rounded-lg border border-oc-border bg-oc-bg px-2.5 py-2">
+                <button
+                  type="button"
+                  onClick={() => setMarkersOpen((v) => !v)}
+                  aria-expanded={markersOpen}
+                  className="flex w-full items-center justify-between gap-2 text-left"
+                >
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    <span className="text-[11px] font-semibold text-oc-muted">{mw.markers}</span>
+                    {!markersOpen && node.markers && node.markers.length > 0 && (
+                      <span className="flex items-center gap-0.5">
+                        {node.markers.slice(0, 4).map((mid, idx) => (
+                          <MarkerIcon key={`${mid}-${idx}`} markerId={mid} size={14} />
+                        ))}
+                        {node.markers.length > 4 && (
+                          <span className="text-[10px] text-oc-muted">+{node.markers.length - 4}</span>
+                        )}
+                      </span>
+                    )}
+                  </span>
+                  {markersOpen ? (
+                    <ChevronDown className="h-3.5 w-3.5 shrink-0 text-oc-muted" />
+                  ) : (
+                    <ChevronRight className="h-3.5 w-3.5 shrink-0 text-oc-muted" />
+                  )}
+                </button>
 
-                <div>
-                  <span className="mb-1 block text-[10px] text-oc-muted">{mw.markerPriority}</span>
-                  <div className="flex flex-wrap gap-1">
-                    {PRIORITY_MARKERS.map((mid) => {
-                      const active = node.markers?.includes(mid);
-                      return (
-                        <button
-                          key={mid}
-                          type="button"
-                          onClick={() => toggleMarker(mid, 'priority-')}
-                          className={`rounded-md p-1 transition ${
-                            active
-                              ? 'bg-oc-accent/20 ring-1 ring-oc-accent'
-                              : 'hover:bg-oc-elevated'
-                          }`}
-                          title={mid}
-                        >
-                          <MarkerIcon markerId={mid} size={18} />
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
+                {markersOpen && (
+                  <div className="mt-2.5 space-y-2.5">
+                    <div>
+                      <span className="mb-1 block text-[10px] text-oc-muted">{mw.markerPriority}</span>
+                      <div className="flex flex-wrap gap-1">
+                        {PRIORITY_MARKERS.map((mid) => {
+                          const active = node.markers?.includes(mid);
+                          return (
+                            <button
+                              key={mid}
+                              type="button"
+                              onClick={() => toggleMarker(mid, 'priority-')}
+                              className={`rounded-md p-1 transition ${
+                                active
+                                  ? 'bg-oc-accent/20 ring-1 ring-oc-accent'
+                                  : 'hover:bg-oc-elevated'
+                              }`}
+                              title={mid}
+                            >
+                              <MarkerIcon markerId={mid} size={18} />
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
 
-                <div>
-                  <span className="mb-1 block text-[10px] text-oc-muted">{mw.markerProgress}</span>
-                  <div className="flex flex-wrap gap-1">
-                    {PROGRESS_MARKERS.map((mid) => {
-                      const active = node.markers?.includes(mid);
-                      return (
-                        <button
-                          key={mid}
-                          type="button"
-                          onClick={() => toggleMarker(mid, 'task-')}
-                          className={`rounded-md p-1 transition ${
-                            active
-                              ? 'bg-oc-accent/20 ring-1 ring-oc-accent'
-                              : 'hover:bg-oc-elevated'
-                          }`}
-                          title={mid}
-                        >
-                          <MarkerIcon markerId={mid} size={18} />
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
+                    <div>
+                      <span className="mb-1 block text-[10px] text-oc-muted">{mw.markerProgress}</span>
+                      <div className="flex flex-wrap gap-1">
+                        {PROGRESS_MARKERS.map((mid) => {
+                          const active = node.markers?.includes(mid);
+                          return (
+                            <button
+                              key={mid}
+                              type="button"
+                              onClick={() => toggleMarker(mid, 'task-')}
+                              className={`rounded-md p-1 transition ${
+                                active
+                                  ? 'bg-oc-accent/20 ring-1 ring-oc-accent'
+                                  : 'hover:bg-oc-elevated'
+                              }`}
+                              title={mid}
+                            >
+                              <MarkerIcon markerId={mid} size={18} />
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
 
-                <div>
-                  <span className="mb-1 block text-[10px] text-oc-muted">{mw.markerStatus}</span>
-                  <div className="flex flex-wrap gap-1">
-                    {STATUS_MARKERS.map((mid) => {
-                      const active = node.markers?.includes(mid);
-                      return (
-                        <button
-                          key={mid}
-                          type="button"
-                          onClick={() => toggleMarker(mid)}
-                          className={`rounded-md p-1 transition ${
-                            active
-                              ? 'bg-oc-accent/20 ring-1 ring-oc-accent'
-                              : 'hover:bg-oc-elevated'
-                          }`}
-                          title={mid}
-                        >
-                          <MarkerIcon markerId={mid} size={18} />
-                        </button>
-                      );
-                    })}
+                    <div>
+                      <span className="mb-1 block text-[10px] text-oc-muted">{mw.markerStatus}</span>
+                      <div className="flex flex-wrap gap-1">
+                        {STATUS_MARKERS.map((mid) => {
+                          const active = node.markers?.includes(mid);
+                          return (
+                            <button
+                              key={mid}
+                              type="button"
+                              onClick={() => toggleMarker(mid)}
+                              className={`rounded-md p-1 transition ${
+                                active
+                                  ? 'bg-oc-accent/20 ring-1 ring-oc-accent'
+                                  : 'hover:bg-oc-elevated'
+                              }`}
+                              title={mid}
+                            >
+                              <MarkerIcon markerId={mid} size={18} />
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
                   </div>
-                </div>
+                )}
               </section>
 
               {/* Labels */}
@@ -887,6 +1516,50 @@ export function NodeInspector({
                     }
                     className="h-1.5 w-full cursor-pointer accent-[var(--oc-accent)]"
                   />
+                </div>
+
+                {/* Text Alignment (Left / Center / Right) */}
+                <div className="rounded-lg border border-oc-border bg-oc-bg px-2.5 py-2">
+                  <div className="mb-1.5 flex items-center justify-between text-[10px]">
+                    <span className="text-oc-muted">{mw.textAlign}</span>
+                    {node.style?.textAlign && (
+                      <button
+                        type="button"
+                        onClick={() => updateStyle({ textAlign: undefined })}
+                        className="flex items-center gap-0.5 text-oc-muted hover:text-oc-accent"
+                      >
+                        <RotateCcw className="h-2.5 w-2.5" />
+                        <span>{mw.nodeWidthAuto}</span>
+                      </button>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-3 gap-1">
+                    {(
+                      [
+                        { id: 'left', label: mw.alignLeft, Icon: AlignLeft },
+                        { id: 'center', label: mw.alignCenter, Icon: AlignCenter },
+                        { id: 'right', label: mw.alignRight, Icon: AlignRight },
+                      ] as const
+                    ).map(({ id, label, Icon }) => {
+                      const active = node.style?.textAlign === id;
+                      return (
+                        <button
+                          key={id}
+                          type="button"
+                          title={label}
+                          data-inspector-align={id}
+                          onClick={() => updateStyle({ textAlign: active ? undefined : id })}
+                          className={`flex items-center justify-center rounded-md border py-1.5 transition ${
+                            active
+                              ? 'border-oc-accent bg-oc-accent/15 text-oc-accent'
+                              : 'border-oc-border bg-oc-sidebar text-oc-muted hover:bg-oc-elevated hover:text-oc-text'
+                          }`}
+                        >
+                          <Icon className="h-3.5 w-3.5" />
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
               </section>
 

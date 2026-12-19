@@ -1,4 +1,5 @@
 import type { BranchShape, MindMapLayout, MindMapSheet, TopicNode, TopicTextRun } from './types';
+import { getNodeEquation, measureEquationSize } from './equation';
 import { getEffectiveRuns } from './richText';
 import { countDescendants } from './treeOps';
 
@@ -15,9 +16,15 @@ export interface PositionedNode {
   richLines: TopicTextRun[][];
   lineHeight: number;
   fontSize: number;
+  padX?: number;
+  padY?: number;
   imageWidth: number;
   imageHeight: number;
+  equation: string;
+  equationWidth: number;
+  equationHeight: number;
   markersHeight: number;
+  markersWidth?: number;
   labelsHeight: number;
   badgesWidth: number;
   hiddenCount: number;
@@ -51,7 +58,9 @@ export interface LiveNodeResize {
 export interface LayoutOptions {
   rainbow?: boolean;
   polarity?: 'light' | 'dark';
+  palette?: readonly string[];
   branchShape?: BranchShape;
+  subBranchShape?: BranchShape;
   borderlessMain?: boolean;
   borderlessSub?: boolean;
   liveImageResize?: LiveImageResize | null;
@@ -60,9 +69,29 @@ export interface LayoutOptions {
 
 export interface SheetVisualStyle {
   branchShape: BranchShape;
+  subBranchShape?: BranchShape;
   borderlessMain: boolean;
   borderlessSub: boolean;
   defaultRainbow: boolean;
+}
+
+function parseLineClassToBranchShape(
+  raw: string | undefined,
+  layout: MindMapLayout,
+  taperedNone: boolean
+): BranchShape | undefined {
+  const lc = (raw ?? '').toLowerCase();
+  if (!lc) return undefined;
+  if (lc.includes('roundedelbow')) return 'rounded-elbow';
+  if (lc.includes('elbow')) return 'elbow';
+  if (lc.includes('straight')) return 'straight';
+  if (lc.includes('arc')) return 'arc';
+  if (lc.includes('bight')) return 'bight';
+  if (lc.includes('folded')) return 'folded';
+  if (lc.includes('curve')) {
+    return layout === 'mindmap' && !taperedNone ? 'tapered' : 'curve';
+  }
+  return undefined;
 }
 
 function getThemeSectionProps(
@@ -88,44 +117,60 @@ export function resolveSheetVisualStyle(sheet: MindMapSheet): SheetVisualStyle {
   const subProps = getThemeSectionProps(sheet, 'subTopic');
   const mapProps = getThemeSectionProps(sheet, 'map');
 
-  const lineClass = `${centralProps?.['line-class'] ?? ''} ${mainProps?.['line-class'] ?? ''}`.toLowerCase();
+  const taperedNone = mapProps?.['line-tapered'] === 'none';
+  const centralShape = parseLineClassToBranchShape(centralProps?.['line-class'], sheet.layout, taperedNone);
+  const mainShape = parseLineClassToBranchShape(mainProps?.['line-class'], sheet.layout, taperedNone);
+
   let branchShape: BranchShape;
+  let subBranchShape: BranchShape | undefined;
   if (sheet.branchShape) {
     branchShape = sheet.branchShape;
-  } else if (lineClass.includes('roundedelbow')) {
-    branchShape = 'rounded-elbow';
-  } else if (lineClass.includes('elbow')) {
-    branchShape = 'elbow';
-  } else if (lineClass.includes('straight')) {
-    branchShape = 'straight';
-  } else if (lineClass.includes('arc')) {
-    branchShape = 'arc';
-  } else if (lineClass.includes('bight')) {
-    branchShape = 'bight';
-  } else if (lineClass.includes('folded')) {
-    branchShape = 'folded';
-  } else if (lineClass.includes('curve')) {
-    branchShape =
-      sheet.layout === 'mindmap' && mapProps?.['line-tapered'] !== 'none'
-        ? 'tapered'
-        : 'curve';
+  } else if (centralShape) {
+    branchShape = centralShape;
+    if (mainShape && mainShape !== centralShape) {
+      subBranchShape = mainShape;
+    }
+  } else if (mainShape) {
+    branchShape = mainShape;
   } else if (sheet.layout === 'mindmap') {
-    branchShape = mapProps?.['line-tapered'] === 'none' ? 'curve' : 'tapered';
+    branchShape = taperedNone ? 'curve' : 'tapered';
   } else {
     branchShape = 'rounded-elbow';
   }
 
-  const borderlessMain =
-    sheet.layout === 'logic-right' || mainProps?.['fill-pattern'] === 'none';
+  let borderlessMain =
+    mainProps?.['fill-pattern'] === 'solid'
+      ? false
+      : sheet.layout === 'logic-right' || mainProps?.['fill-pattern'] === 'none';
 
-  const borderlessSub =
-    sheet.layout === 'logic-right' ||
-    sheet.layout === 'mindmap' ||
-    subProps?.['fill-pattern'] === 'none';
+  let borderlessSub =
+    subProps?.['fill-pattern'] === 'solid'
+      ? false
+      : sheet.layout === 'logic-right' ||
+        sheet.layout === 'mindmap' ||
+        subProps?.['fill-pattern'] === 'none';
 
+  if (sheet.theme?.nodeStyle === 'boxed') {
+    borderlessMain = false;
+    borderlessSub = false;
+  } else if (sheet.theme?.nodeStyle === 'borderless') {
+    borderlessMain = true;
+    borderlessSub = true;
+  } else if (sheet.theme?.preset === 'minimal-ink') {
+    borderlessMain = true;
+    borderlessSub = true;
+  }
+
+  const hasMultiLineColors = Boolean(mapProps?.['multi-line-colors']?.trim());
   let defaultRainbow: boolean;
   if (sheet.rainbowBranches !== undefined) {
     defaultRainbow = sheet.rainbowBranches;
+  } else if (sheet.theme?.preset === 'minimal-ink' || sheet.theme?.preset === 'business-blue' || sheet.theme?.preset === 'forest-paper' || sheet.theme?.preset === 'oled-mono') {
+    defaultRainbow = false;
+  } else if (sheet.theme?.preset === 'rainbow-cream' || sheet.theme?.preset === 'midnight-neon') {
+    defaultRainbow = true;
+  } else if (hasMultiLineColors) {
+    defaultRainbow = true;
   } else if (sheet.layout === 'logic-right') {
     defaultRainbow = false;
   } else if (mapProps?.['color-list']) {
@@ -135,7 +180,7 @@ export function resolveSheetVisualStyle(sheet: MindMapSheet): SheetVisualStyle {
     defaultRainbow = true;
   }
 
-  return { branchShape, borderlessMain, borderlessSub, defaultRainbow };
+  return { branchShape, subBranchShape, borderlessMain, borderlessSub, defaultRainbow };
 }
 
 export function resolveEffectiveRainbow(sheet: MindMapSheet): boolean {
@@ -174,9 +219,22 @@ export interface LayoutBounds {
   height: number;
 }
 
+export interface PositionedBoundary {
+  id: string;
+  parentId: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  title?: string;
+  fill?: string;
+  stroke?: string;
+}
+
 export interface MindMapLayoutResult {
   nodes: PositionedNode[];
   edges: LayoutEdge[];
+  boundaries: PositionedBoundary[];
   bounds: LayoutBounds;
 }
 
@@ -189,8 +247,8 @@ const V_GAP_MINDMAP_SUB = 8;
 const V_GAP_ORG = 42;
 const H_GAP_ORG = 20;
 const MAX_NODE_TEXT_WIDTH = 320;
-const MAX_IMG_W = 240;
-const MAX_IMG_H = 160;
+const MAX_IMG_W = 280;
+const MAX_IMG_H = 180;
 let activeLiveImageResize: LiveImageResize | null = null;
 let activeLiveNodeResize: LiveNodeResize | null = null;
 
@@ -781,19 +839,25 @@ function measureNode(
     )
   );
   const maxTextW = Math.max(
-    isRoot ? 96 : borderless ? 24 : 44,
+    isRoot ? 96 : borderless ? 24 : 18,
     ...lineWidths
   );
 
-  // Markers row (displayed inline above or left; reserve compact row when present)
   const markersCount = node.markers?.length ?? 0;
-  const markersWidth = markersCount > 0 ? markersCount * 20 : 0;
-  const markersHeight = markersCount > 0 ? 22 : 0;
 
-  // Single image thumbnail preserving aspect ratio (supports custom displayWidth/Height & live drag resize)
+  // Optional LaTeX equation (supports both node.equation and legacy xmindRaw.extensions org.xmind.ui.mathJax)
+  const equation = getNodeEquation(node);
+  const hasTitleText = Boolean(node.title.trim());
+  const eqSize = equation ? measureEquationSize(equation, fontSize) : { width: 0, height: 0 };
+  const equationWidth = eqSize.width;
+  const equationHeight = eqSize.height;
+
+  // Single image thumbnail preserving aspect ratio (supports custom displayWidth/Height & live drag resize).
+  // Skip rendering XMind's pre-rendered fallback PNG when a live KaTeX equation is present on the same node
+  // so imported mathJax nodes never display duplicate formulas (while preserving node.image for .xmind export).
   let imageWidth = 0;
   let imageHeight = 0;
-  if (node.image?.assetHash) {
+  if (node.image?.assetHash && equationHeight === 0) {
     const rw = node.image.width || 320;
     const rh = node.image.height || 200;
     if (activeLiveImageResize && activeLiveImageResize.nodeId === node.id) {
@@ -825,21 +889,45 @@ function measureNode(
     labelsWidth += measureTextWidth(lbl, 10.5, 500) + 16;
   }
 
+  const isImageOnly = !hasTitleText && !equationHeight && imageHeight > 0;
+  const isMarkerOnly = markersCount > 0 && !hasTitleText && !equationHeight && !imageHeight;
+  const hasVisibleTitle = hasTitleText || (!equationHeight && !imageHeight && !isMarkerOnly);
+  const effPadX = isImageOnly ? Math.min(padX, 6) : isMarkerOnly ? Math.min(padX, 8) : padX;
+  const effPadY = isImageOnly ? Math.min(padY, 6) : isMarkerOnly ? Math.min(padY, 6) : padY;
+
+  // Markers sit inline on the left of title/equation (matching XMind native) unless paired with an image.
+  const hasInlineMarkers = markersCount > 0 && imageHeight === 0;
+  const markersGap = hasInlineMarkers && (hasTitleText || equationHeight > 0) ? 6 : 0;
+  const markersWidth =
+    markersCount > 0 ? markersCount * 20 - 4 + (hasInlineMarkers ? markersGap : 0) : 0;
+  const markersHeight = markersCount > 0 && imageHeight > 0 ? 22 : 0;
+  const inlineOffset = hasInlineMarkers ? markersWidth : 0;
+
+  const textWidthForBox = !hasVisibleTitle ? badgesWidth : maxTextW + badgesWidth;
   const innerW = Math.max(
-    maxTextW + badgesWidth,
+    textWidthForBox + inlineOffset,
+    equationWidth + inlineOffset,
     markersWidth,
     imageWidth,
     Math.min(MAX_NODE_TEXT_WIDTH + 30, labelsWidth)
   );
-  const autoWidth = Math.ceil(innerW + padX * 2);
+  const autoWidth = Math.ceil(innerW + effPadX * 2);
   const width = customBoxWidth !== null ? Math.max(customBoxWidth, autoWidth) : autoWidth;
 
-  let contentH = titleLines.length * lineHeight;
+  let contentH = hasVisibleTitle ? titleLines.length * lineHeight : 0;
   if (markersHeight > 0) contentH += markersHeight + 4;
-  if (imageHeight > 0) contentH += imageHeight + 8;
+  if (imageHeight > 0) {
+    contentH += imageHeight + (hasVisibleTitle || equationHeight > 0 ? 8 : 0);
+  }
+  if (equationHeight > 0) contentH += equationHeight + (hasTitleText ? 6 : 0);
+  if (isMarkerOnly) {
+    contentH = 18;
+  } else if (hasInlineMarkers) {
+    contentH = Math.max(contentH, 18);
+  }
   if (labelsHeight > 0) contentH += labelsHeight + 4;
 
-  const height = Math.ceil(contentH + padY * 2);
+  const height = Math.ceil(contentH + effPadY * 2);
   const hiddenCount = node.collapsed ? countDescendants(node) : 0;
   const branchColor = node.style?.branchColor || inheritedBranchColor;
   const branchShape = node.style?.branchShape || inheritedBranchShape;
@@ -860,9 +948,15 @@ function measureNode(
     richLines,
     lineHeight,
     fontSize,
+    padX: effPadX,
+    padY: effPadY,
     imageWidth,
     imageHeight,
+    equation,
+    equationWidth,
+    equationHeight,
     markersHeight,
+    markersWidth,
     labelsHeight,
     badgesWidth,
     hiddenCount,
@@ -885,6 +979,34 @@ interface HorizontalConfig {
   vGap: number;
   borderlessMain: boolean;
   borderlessSub: boolean;
+}
+
+function getChildBoundaryMargins(
+  node: TopicNode,
+  childCount: number
+): { top: number[]; bottom: number[]; hasChildBoundary: boolean } {
+  const top = new Array<number>(childCount).fill(0);
+  const bottom = new Array<number>(childCount).fill(0);
+  let hasChildBoundary = false;
+  const rawBoundaries = node.xmindRaw?.boundaries;
+  if (!Array.isArray(rawBoundaries) || rawBoundaries.length === 0 || childCount === 0) {
+    return { top, bottom, hasChildBoundary };
+  }
+  for (const raw of rawBoundaries) {
+    if (!raw || typeof raw !== 'object') continue;
+    const obj = raw as Record<string, unknown>;
+    const rangeStr = typeof obj.range === 'string' ? obj.range.trim() : '';
+    const m = /^\((\d+)\s*,\s*(\d+)\)$/.exec(rangeStr);
+    if (!m) continue;
+    const start = Math.max(0, Number(m[1]));
+    const end = Math.min(childCount - 1, Number(m[2]));
+    if (start > end) continue;
+    const hasTitle = Boolean(extractRawBoundaryTitle(obj));
+    top[start] = Math.max(top[start], hasTitle ? 22 : 12);
+    bottom[end] = Math.max(bottom[end], 12);
+    hasChildBoundary = true;
+  }
+  return { top, bottom, hasChildBoundary };
 }
 
 function buildHorizontalSubtree(
@@ -929,10 +1051,13 @@ function buildHorizontalSubtree(
     };
   }
 
+  const margins = getChildBoundaryMargins(node, kids.length);
+  const extraX = margins.hasChildBoundary ? 12 : 0;
+
   let totalH = 0;
   let maxChildW = 0;
   for (let i = 0; i < kids.length; i++) {
-    totalH += kids[i].subtreeHeight;
+    totalH += margins.top[i] + kids[i].subtreeHeight + margins.bottom[i];
     if (i > 0) totalH += cfg.vGap;
     if (kids[i].subtreeWidth > maxChildW) maxChildW = kids[i].subtreeWidth;
   }
@@ -941,7 +1066,7 @@ function buildHorizontalSubtree(
     pnode,
     children: kids,
     subtreeHeight: Math.max(pnode.height, totalH),
-    subtreeWidth: pnode.width + cfg.hGap + maxChildW,
+    subtreeWidth: pnode.width + cfg.hGap + extraX + maxChildW,
   };
 }
 
@@ -961,19 +1086,24 @@ function placeHorizontalSubtree(
 
   if (children.length === 0) return;
 
+  const margins = getChildBoundaryMargins(pnode.node, children.length);
+  const extraX = margins.hasChildBoundary ? 12 : 0;
+
   let totalH = 0;
   for (let i = 0; i < children.length; i++) {
-    totalH += children[i].subtreeHeight;
+    totalH += margins.top[i] + children[i].subtreeHeight + margins.bottom[i];
     if (i > 0) totalH += cfg.vGap;
   }
 
   let cursorY = centerY - totalH / 2;
   const nextAnchorX =
     side === 'right'
-      ? pnode.x + pnode.width + cfg.hGap
-      : pnode.x - cfg.hGap;
+      ? pnode.x + pnode.width + cfg.hGap + extraX
+      : pnode.x - cfg.hGap - extraX;
 
-  for (const kid of children) {
+  for (let i = 0; i < children.length; i++) {
+    const kid = children[i];
+    cursorY += margins.top[i];
     const kidCenterY = cursorY + kid.subtreeHeight / 2;
     placeHorizontalSubtree(kid, nextAnchorX, kidCenterY, side, cfg, outNodes, outEdges);
 
@@ -1005,7 +1135,7 @@ function placeHorizontalSubtree(
       strokeWidth: edgeGeom.strokeWidth,
     });
 
-    cursorY += kid.subtreeHeight + cfg.vGap;
+    cursorY += kid.subtreeHeight + margins.bottom[i] + cfg.vGap;
   }
 }
 
@@ -1156,7 +1286,12 @@ export function computeMindMapLayout(
     options?.borderlessSub ?? (layout === 'logic-right' || layout === 'mindmap');
   const rainbow = options?.rainbow ?? layout !== 'logic-right';
   const polarity = options?.polarity ?? 'dark';
-  const palette = polarity === 'light' ? RAINBOW_PALETTE_LIGHT : RAINBOW_PALETTE_DARK;
+  const palette =
+    options?.palette && options.palette.length > 0
+      ? options.palette
+      : polarity === 'light'
+        ? RAINBOW_PALETTE_LIGHT
+        : RAINBOW_PALETTE_DARK;
   const colorForIdx = (idx: number, child: TopicNode) =>
     child.style?.branchColor || (rainbow ? palette[idx % palette.length] : undefined);
 
@@ -1213,6 +1348,7 @@ export function computeMindMapLayout(
       rootP.branchShape === 'elbow' ||
       rootP.branchShape === 'bight' ||
       rootP.branchShape === 'folded';
+    const mmSubShape = options?.subBranchShape ?? rootP.branchShape;
     const mmCfg: HorizontalConfig = {
       hGap: isCompactElbow ? H_GAP_LOGIC : H_GAP_MINDMAP_SUB,
       vGap: isCompactElbow ? V_GAP_LOGIC : V_GAP_MINDMAP_SUB,
@@ -1242,7 +1378,7 @@ export function computeMindMapLayout(
             1,
             'right',
             mmCfg,
-            rootP.branchShape,
+            mmSubShape,
             Boolean(rootP.hasExplicitTapered),
             branchColor
           )
@@ -1254,7 +1390,7 @@ export function computeMindMapLayout(
             1,
             'left',
             mmCfg,
-            rootP.branchShape,
+            mmSubShape,
             Boolean(rootP.hasExplicitTapered),
             branchColor
           )
@@ -1283,8 +1419,9 @@ export function computeMindMapLayout(
         const endX = side === 'right' ? kid.pnode.x : kid.pnode.x + kid.pnode.width;
         const endY = kid.pnode.y + kid.pnode.height / 2;
         const trunkX = startX + dirX * Math.round(rootHGap * 0.45);
+        const rootEdgeShape = kid.pnode.node.style?.branchShape || rootP.branchShape;
         const edgeGeom = buildHorizontalEdge(
-          kid.pnode.branchShape,
+          rootEdgeShape,
           true,
           Boolean(kid.pnode.hasExplicitTapered),
           startX,
@@ -1328,6 +1465,7 @@ export function computeMindMapLayout(
       borderlessMain,
       borderlessSub
     );
+    const logicSubShape = options?.subBranchShape ?? rootP.branchShape;
     const visibleChildren = root.collapsed || !root.children ? [] : root.children;
     const kids = visibleChildren.map((c, idx) =>
       buildHorizontalSubtree(
@@ -1335,7 +1473,7 @@ export function computeMindMapLayout(
         1,
         'right',
         logicCfg,
-        rootP.branchShape,
+        logicSubShape,
         Boolean(rootP.hasExplicitTapered),
         colorForIdx(idx, c)
       )
@@ -1371,6 +1509,15 @@ export function computeMindMapLayout(
     if (n.y + n.height > maxY) maxY = n.y + n.height;
   }
 
+  const boundaries = computeBoundaries(nodes);
+
+  for (const b of boundaries) {
+    if (b.x < minX) minX = b.x;
+    if (b.y < minY) minY = b.y;
+    if (b.x + b.width > maxX) maxX = b.x + b.width;
+    if (b.y + b.height > maxY) maxY = b.y + b.height;
+  }
+
   if (!Number.isFinite(minX)) {
     minX = -100;
     minY = -40;
@@ -1387,6 +1534,7 @@ export function computeMindMapLayout(
   return {
     nodes,
     edges,
+    boundaries,
     bounds: {
       minX,
       minY,
@@ -1396,6 +1544,109 @@ export function computeMindMapLayout(
       height: Math.max(120, maxY - minY),
     },
   };
+}
+
+function extractRawBoundaryTitle(raw: Record<string, unknown>): string {
+  if (typeof raw.title === 'string' && raw.title.trim()) {
+    return raw.title.trim();
+  }
+  if (Array.isArray(raw.attributedTitle)) {
+    const joined = raw.attributedTitle
+      .map((item) =>
+        item && typeof item === 'object' && typeof (item as { text?: unknown }).text === 'string'
+          ? (item as { text: string }).text
+          : ''
+      )
+      .join('')
+      .trim();
+    if (joined) return joined;
+  }
+  return '';
+}
+
+function collectSubtreeBounds(
+  topic: TopicNode,
+  nodeMap: Map<string, PositionedNode>,
+  acc: { minX: number; minY: number; maxX: number; maxY: number }
+): void {
+  const pn = nodeMap.get(topic.id);
+  if (!pn) return;
+  if (pn.x < acc.minX) acc.minX = pn.x;
+  if (pn.y < acc.minY) acc.minY = pn.y;
+  if (pn.x + pn.width > acc.maxX) acc.maxX = pn.x + pn.width;
+  if (pn.y + pn.height > acc.maxY) acc.maxY = pn.y + pn.height;
+  if (!topic.collapsed && topic.children) {
+    for (const child of topic.children) {
+      collectSubtreeBounds(child, nodeMap, acc);
+    }
+  }
+}
+
+function computeBoundaries(nodes: PositionedNode[]): PositionedBoundary[] {
+  const nodeMap = new Map<string, PositionedNode>();
+  for (const pn of nodes) {
+    nodeMap.set(pn.id, pn);
+  }
+  const result: PositionedBoundary[] = [];
+  for (const pn of nodes) {
+    const rawBoundaries = pn.node.xmindRaw?.boundaries;
+    if (!Array.isArray(rawBoundaries) || rawBoundaries.length === 0) continue;
+    const children = pn.node.collapsed || !pn.node.children ? [] : pn.node.children;
+    for (let idx = 0; idx < rawBoundaries.length; idx++) {
+      const raw = rawBoundaries[idx];
+      if (!raw || typeof raw !== 'object') continue;
+      const obj = raw as Record<string, unknown>;
+      const rangeStr = typeof obj.range === 'string' ? obj.range.trim() : '';
+      const acc = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
+      if (rangeStr === '(master)') {
+        collectSubtreeBounds(pn.node, nodeMap, acc);
+      } else {
+        const m = /^\((\d+)\s*,\s*(\d+)\)$/.exec(rangeStr);
+        if (!m || children.length === 0) continue;
+        const start = Math.max(0, Number(m[1]));
+        const end = Math.min(children.length - 1, Number(m[2]));
+        if (start > end) continue;
+        for (let i = start; i <= end; i++) {
+          collectSubtreeBounds(children[i], nodeMap, acc);
+        }
+      }
+      if (!Number.isFinite(acc.minX)) continue;
+      const title = extractRawBoundaryTitle(obj);
+      const padX = 12;
+      const padTop = title ? 18 : 8;
+      const padBottom = 8;
+      const styleProps =
+        obj.style &&
+        typeof obj.style === 'object' &&
+        (obj.style as { properties?: unknown }).properties &&
+        typeof (obj.style as { properties?: unknown }).properties === 'object'
+          ? ((obj.style as { properties: Record<string, unknown> }).properties ?? null)
+          : null;
+      const rawFill =
+        styleProps && typeof styleProps['svg:fill'] === 'string'
+          ? styleProps['svg:fill'].trim()
+          : '';
+      const rawStroke =
+        styleProps && typeof styleProps['border-line-color'] === 'string'
+          ? styleProps['border-line-color'].trim()
+          : styleProps && typeof styleProps['svg:stroke'] === 'string'
+            ? styleProps['svg:stroke'].trim()
+            : '';
+      result.push({
+        id: typeof obj.id === 'string' && obj.id ? obj.id : `${pn.id}-b-${idx}`,
+        parentId: pn.id,
+        x: acc.minX - padX,
+        y: acc.minY - padTop,
+        width: acc.maxX - acc.minX + padX * 2,
+        height: acc.maxY - acc.minY + padTop + padBottom,
+        title: title || undefined,
+        fill: rawFill && rawFill !== 'none' && rawFill !== 'transparent' ? rawFill : undefined,
+        stroke:
+          rawStroke && rawStroke !== 'none' && rawStroke !== 'transparent' ? rawStroke : undefined,
+      });
+    }
+  }
+  return result;
 }
 
 /**

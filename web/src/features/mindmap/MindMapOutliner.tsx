@@ -3,6 +3,7 @@ import { ChevronDown, ChevronRight, ExternalLink } from 'lucide-react';
 import { useI18n } from '../../i18n';
 import { resolveAssetUrl } from '../../services/api';
 import { MarkerIcon } from './MarkerIcon';
+import { getNodeEquation, renderEquationHtml } from './equation';
 import { hasRichFormatting } from './richText';
 import {
   addChildNode,
@@ -296,27 +297,39 @@ export function MindMapOutliner({
                   )}
                 </div>
 
-                {/* Image Thumbnail & Notes Preview */}
-                {(thumbUrl || node.notes?.trim()) && (
-                  <div className={`mt-1.5 space-y-1.5 ${isRoot ? '' : 'pl-7'}`}>
-                    {thumbUrl && (
-                      <img
-                        src={thumbUrl}
-                        alt={node.image?.origName || node.title}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onOpenImage(origUrl, node.image?.origName || node.title);
-                        }}
-                        className="max-h-28 cursor-zoom-in rounded-lg border border-oc-border bg-oc-sidebar object-contain"
-                      />
-                    )}
-                    {node.notes?.trim() && (
-                      <p className="whitespace-pre-wrap text-xs leading-relaxed text-oc-muted">
-                        {node.notes}
-                      </p>
-                    )}
-                  </div>
-                )}
+                {/* Equation, Image Thumbnail & Notes Preview */}
+                {(() => {
+                  const eq = getNodeEquation(node);
+                  if (!eq && !thumbUrl && !node.notes?.trim()) return null;
+                  return (
+                    <div className={`mt-1.5 space-y-1.5 ${isRoot ? '' : 'pl-7'}`}>
+                      {eq && (
+                        <div
+                          className="inline-block max-w-full overflow-x-auto rounded-lg border border-oc-border bg-oc-sidebar px-2.5 py-1 text-oc-text [&_.katex-display]:!m-0"
+                          dangerouslySetInnerHTML={{
+                            __html: renderEquationHtml(eq, true),
+                          }}
+                        />
+                      )}
+                      {thumbUrl && (
+                        <img
+                          src={thumbUrl}
+                          alt={node.image?.origName || node.title}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onOpenImage(origUrl, node.image?.origName || node.title);
+                          }}
+                          className="max-h-28 cursor-zoom-in rounded-lg border border-oc-border bg-oc-sidebar object-contain"
+                        />
+                      )}
+                      {node.notes?.trim() && (
+                        <p className="whitespace-pre-wrap text-xs leading-relaxed text-oc-muted">
+                          {node.notes}
+                        </p>
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
             );
           })}
