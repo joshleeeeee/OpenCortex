@@ -4,7 +4,8 @@ export type DarkPresetId =
   | 'tokyo-night'
   | 'catppuccin-mocha'
   | 'forest-noir'
-  | 'nord-frost';
+  | 'nord-frost'
+  | 'oled-black';
 export type ThemePresetId = LightPresetId | DarkPresetId;
 
 export interface ThemeColors {
@@ -302,6 +303,38 @@ export const THEME_PRESETS: ThemePreset[] = [
       activeLine: 'rgba(59, 66, 82, 0.6)',
       markBg: 'rgba(235, 203, 139, 0.26)',
       markText: '#ebcb8b',
+    },
+  },
+  {
+    id: 'oled-black',
+    name: '极夜纯黑',
+    tagline: 'OLED 纯黑底色，高对比沉浸专注',
+    polarity: 'dark',
+    colors: {
+      bg: '#000000',
+      sidebar: '#000000',
+      rail: '#000000',
+      elevated: '#141416',
+      border: '#222226',
+      text: '#f4f4f5',
+      muted: '#8e8e93',
+      accent: '#38bdf8',
+      accentHover: '#7dd3fc',
+      code: '#0a0a0c',
+    },
+    syntax: {
+      keyword: '#c084fc',
+      string: '#4ade80',
+      number: '#fb923c',
+      comment: '#6b7280',
+      func: '#38bdf8',
+      type: '#2dd4bf',
+      operator: '#a1a1aa',
+      monospace: '#fde047',
+      selection: '#1e3a5f',
+      activeLine: 'rgba(255, 255, 255, 0.05)',
+      markBg: 'rgba(250, 204, 21, 0.28)',
+      markText: '#fef08a',
     },
   },
 ];

@@ -392,6 +392,7 @@ export const zh = {
       'catppuccin-mocha': { name: '摩卡微醺', tagline: '柔和可可，点缀薰衣草紫' },
       'forest-noir': { name: '暗夜松林', tagline: '深邃墨绿，静谧护眼耐看' },
       'nord-frost': { name: '北欧极光', tagline: '极地蓝灰，克制冷冽耐看' },
+      'oled-black': { name: '极夜纯黑', tagline: 'OLED 纯黑底色，高对比沉浸专注' },
     } satisfies Record<ThemePresetId, PresetCopy>,
     defaultModeTitle: '默认编辑模式',
     defaultModeHint: '随时可按 Ctrl+Shift+M 或点击顶栏切换。',

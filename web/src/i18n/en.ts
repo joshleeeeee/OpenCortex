@@ -387,6 +387,7 @@ export const en: Messages = {
       'catppuccin-mocha': { name: 'Catppuccin Mocha', tagline: 'Warm cocoa with lavender' },
       'forest-noir': { name: 'Forest Noir', tagline: 'Deep emerald pine serenity' },
       'nord-frost': { name: 'Nord Frost', tagline: 'Arctic blue-grey minimalism' },
+      'oled-black': { name: 'Pure Black', tagline: 'True OLED black for deep focus' },
     },
     defaultModeTitle: 'Default View Mode',
     defaultModeHint: 'Toggle anytime with Ctrl+Shift+M or the header switch.',
