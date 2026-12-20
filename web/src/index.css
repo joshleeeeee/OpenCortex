@@ -655,3 +655,112 @@ body,
   background-color: rgb(var(--oc-accent) / 0.14);
   border-radius: 2px;
 }
+
+/* Task completion celebration micro-animations */
+@keyframes oc-check-pop {
+  0% {
+    transform: scale(0.7);
+  }
+  45% {
+    transform: scale(1.28);
+  }
+  75% {
+    transform: scale(0.94);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes oc-check-ring {
+  0% {
+    transform: scale(0.9);
+    opacity: 0.7;
+  }
+  100% {
+    transform: scale(2.15);
+    opacity: 0;
+  }
+}
+
+@keyframes oc-spark-burst {
+  0% {
+    transform: rotate(var(--spark-angle, 0deg)) translateY(-8px) scale(1);
+    opacity: 1;
+  }
+  100% {
+    transform: rotate(var(--spark-angle, 0deg)) translateY(-22px) scale(0.2);
+    opacity: 0;
+  }
+}
+
+@keyframes oc-task-complete-fade {
+  0% {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+  55% {
+    opacity: 0.92;
+    transform: translateX(2px) scale(0.992);
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(12px) scale(0.97);
+  }
+}
+
+.oc-check-pop {
+  animation: oc-check-pop 0.36s cubic-bezier(0.22, 1.35, 0.36, 1) forwards;
+}
+
+.oc-check-ring {
+  animation: oc-check-ring 0.48s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.oc-spark {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 3px;
+  height: 6px;
+  margin-left: -1.5px;
+  margin-top: -3px;
+  border-radius: 9999px;
+  pointer-events: none;
+  animation: oc-spark-burst 0.48s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.oc-task-completing {
+  animation: oc-task-complete-fade 0.42s cubic-bezier(0.4, 0, 0.2, 1) forwards;
+  pointer-events: none;
+}
+
+@keyframes oc-select-pop {
+  0% {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.98);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes oc-select-pop-up {
+  0% {
+    opacity: 0;
+    transform: translateY(4px) scale(0.98);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.oc-select-pop {
+  animation: oc-select-pop 0.14s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.oc-select-pop-up {
+  animation: oc-select-pop-up 0.14s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}

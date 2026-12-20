@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { GlobalContextMenu } from './components/GlobalContextMenu';
 import { Layout } from './components/Layout';
 import { MindMapPage } from './features/mindmap/MindMapPage';
 import { NotesPage } from './features/notes/NotesPage';
@@ -28,6 +29,7 @@ export default function App() {
       {activeTab === 'notes' && <NotesPage />}
       {activeTab === 'mindmap' && <MindMapPage />}
       {activeTab === 'todo' && <TodoPage />}
+      <GlobalContextMenu />
     </Layout>
   );
 }
