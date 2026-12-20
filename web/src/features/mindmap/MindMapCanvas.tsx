@@ -2488,21 +2488,26 @@ export const MindMapCanvas = forwardRef<MindMapCanvasHandle, MindMapCanvasProps>
                     />
 
                     {/* Markers (inline left of content by default, matching XMind native) */}
-                    {markersCount > 0 && pn.node.markers && (
-                      <g
-                        transform={`translate(${pn.x + padX}, ${
-                          pn.markersHeight > 0
-                            ? markersY + 2
-                            : pn.y + (pn.height - 16) / 2
-                        })`}
-                      >
-                        {pn.node.markers.map((mid, idx) => (
-                          <g key={`${mid}-${idx}`} transform={`translate(${idx * 20}, 0)`}>
-                            <MarkerIcon markerId={mid} size={16} />
-                          </g>
-                        ))}
-                      </g>
-                    )}
+                    {markersCount > 0 && pn.node.markers && (() => {
+                      const mainAreaH =
+                        pn.height -
+                        padY * 2 -
+                        (pn.labelsHeight > 0 ? pn.labelsHeight + 4 : 0);
+                      const inlineMarkersY = pn.y + padY + (mainAreaH - 16) / 2;
+                      return (
+                        <g
+                          transform={`translate(${pn.x + padX}, ${
+                            pn.markersHeight > 0 ? markersY + 2 : inlineMarkersY
+                          })`}
+                        >
+                          {pn.node.markers.map((mid, idx) => (
+                            <g key={`${mid}-${idx}`} transform={`translate(${idx * 20}, 0)`}>
+                              <MarkerIcon markerId={mid} size={16} />
+                            </g>
+                          ))}
+                        </g>
+                      );
+                    })()}
 
                     {/* Single Lossless Image with XMind-style Corner Resize Handles */}
                     {pn.imageHeight > 0 && pn.node.image?.assetHash && (() => {
