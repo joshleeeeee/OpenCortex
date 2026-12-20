@@ -42,6 +42,14 @@ const STORAGE_MM_SIDEBAR_WIDTH = 'opencortex.mindmapSidebarWidth';
 const STORAGE_MM_INSPECTOR_OPEN = 'opencortex.mindmapInspectorOpen';
 const STORAGE_MM_INSPECTOR_WIDTH = 'opencortex.mindmapInspectorWidth';
 const STORAGE_MM_WHEEL_MODE = 'opencortex.mindmapWheelMode';
+const STORAGE_ACTIVE_TAB = 'opencortex.activeTab';
+const STORAGE_LAST_NOTE_PATH = 'opencortex.lastNotePath';
+const STORAGE_LAST_MINDMAP_PATH = 'opencortex.lastMindmapPath';
+
+function readActiveTab(): AppTab {
+  const raw = readStorage(STORAGE_ACTIVE_TAB);
+  return raw === 'notes' || raw === 'mindmap' || raw === 'todo' ? raw : 'notes';
+}
 
 function readStorage(key: string): string {
   try {
@@ -165,7 +173,11 @@ interface AppState {
   mindmapInspectorOpen: boolean;
   mindmapInspectorWidth: number;
   mindmapWheelMode: 'pan' | 'zoom';
+  lastNotePath: string;
+  lastMindmapPath: string;
   setActiveTab: (tab: AppTab) => void;
+  setLastNotePath: (path: string) => void;
+  setLastMindmapPath: (path: string) => void;
   setServerUrl: (url: string) => void;
   setAuthToken: (token: string) => void;
   setConnectionStatus: (status: ConnectionStatus) => void;
@@ -194,7 +206,9 @@ interface AppState {
 }
 
 export const useAppStore = create<AppState>((set, get) => ({
-  activeTab: 'notes',
+  activeTab: readActiveTab(),
+  lastNotePath: readStorage(STORAGE_LAST_NOTE_PATH),
+  lastMindmapPath: readStorage(STORAGE_LAST_MINDMAP_PATH),
   serverUrl: readStorage(STORAGE_SERVER_URL),
   authToken: readStorage(STORAGE_AUTH_TOKEN),
   connectionStatus: 'checking',
@@ -217,7 +231,20 @@ export const useAppStore = create<AppState>((set, get) => ({
   mindmapInspectorOpen: readStorage(STORAGE_MM_INSPECTOR_OPEN) !== 'false',
   mindmapInspectorWidth: readPanelWidth(STORAGE_MM_INSPECTOR_WIDTH, 300, 240, 440),
   mindmapWheelMode: readStorage(STORAGE_MM_WHEEL_MODE) === 'zoom' ? 'zoom' : 'pan',
-  setActiveTab: (activeTab) => set({ activeTab }),
+  setActiveTab: (activeTab) => {
+    writeStorage(STORAGE_ACTIVE_TAB, activeTab);
+    set({ activeTab });
+  },
+  setLastNotePath: (path) => {
+    const clean = path.trim();
+    writeStorage(STORAGE_LAST_NOTE_PATH, clean);
+    set({ lastNotePath: clean });
+  },
+  setLastMindmapPath: (path) => {
+    const clean = path.trim();
+    writeStorage(STORAGE_LAST_MINDMAP_PATH, clean);
+    set({ lastMindmapPath: clean });
+  },
   setServerUrl: (serverUrl) => {
     const trimmed = serverUrl.trim().replace(/\/+$/, '');
     writeStorage(STORAGE_SERVER_URL, trimmed);

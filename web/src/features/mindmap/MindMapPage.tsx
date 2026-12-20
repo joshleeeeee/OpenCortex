@@ -111,6 +111,14 @@ function findFirstMap(nodes: MindMapTreeNode[]): string | null {
   return null;
 }
 
+function mapExistsInTree(nodes: MindMapTreeNode[], targetPath: string): boolean {
+  for (const n of nodes) {
+    if (n.type === 'file' && n.path === targetPath) return true;
+    if (n.children && mapExistsInTree(n.children, targetPath)) return true;
+  }
+  return false;
+}
+
 function filterTree(nodes: MindMapTreeNode[], query: string): MindMapTreeNode[] {
   const q = query.trim().toLowerCase();
   if (!q) return nodes;
@@ -159,6 +167,8 @@ export function MindMapPage() {
   const setInspectorWidth = useAppStore((s) => s.setMindmapInspectorWidth);
   const wheelMode = useAppStore((s) => s.mindmapWheelMode);
   const toggleWheelMode = useAppStore((s) => s.toggleMindmapWheelMode);
+  const lastMindmapPath = useAppStore((s) => s.lastMindmapPath);
+  const setLastMindmapPath = useAppStore((s) => s.setLastMindmapPath);
   const activePresetId = useAppStore((s) => s.activePresetId);
   const preset = useMemo(() => getThemePreset(activePresetId), [activePresetId]);
 
@@ -315,6 +325,7 @@ export function MindMapPage() {
         lastCoalesceRef.current = null;
         setHistoryTick((n) => n + 1);
         setActivePath(res.path);
+        setLastMindmapPath(res.path);
         setActiveDoc(doc);
         setSelectedNodeIds([activeSheet.rootTopic.id]);
         setSearchOpen(false);
@@ -327,17 +338,20 @@ export function MindMapPage() {
         setLoadingMap(false);
       }
     },
-    [flushSave, showToast, mw.openNoteError]
+    [flushSave, showToast, mw.openNoteError, setLastMindmapPath]
   );
 
-  // Initial load
+  // Initial load (restore last opened mind map if it still exists in the vault)
   useEffect(() => {
     void (async () => {
       const items = await loadTree(sortMode);
       if (!activePathRef.current) {
-        const welcome = findFirstMap(items);
-        if (welcome) {
-          await openMap(welcome);
+        const preferred =
+          lastMindmapPath && mapExistsInTree(items, lastMindmapPath)
+            ? lastMindmapPath
+            : findFirstMap(items);
+        if (preferred) {
+          await openMap(preferred);
         }
       }
     })();
@@ -782,8 +796,11 @@ export function MindMapPage() {
     await loadTree(sortMode);
     if (activePath === node.path) {
       setActivePath(res.to);
+      setLastMindmapPath(res.to);
     } else if (activePath && activePath.startsWith(node.path + '/')) {
-      setActivePath(res.to + activePath.slice(node.path.length));
+      const updated = res.to + activePath.slice(node.path.length);
+      setActivePath(updated);
+      setLastMindmapPath(updated);
     }
   };
 
@@ -799,6 +816,7 @@ export function MindMapPage() {
     try {
       const res = await moveMindMapEntry(activePath, to);
       setActivePath(res.to);
+      setLastMindmapPath(res.to);
       await loadTree(sortMode);
     } catch (err) {
       showToast('error', err instanceof Error ? err.message : 'Rename failed');
@@ -812,8 +830,11 @@ export function MindMapPage() {
     await loadTree(sortMode);
     if (activePath === node.path) {
       setActivePath(res.to);
+      setLastMindmapPath(res.to);
     } else if (activePath && activePath.startsWith(node.path + '/')) {
-      setActivePath(res.to + activePath.slice(node.path.length));
+      const updated = res.to + activePath.slice(node.path.length);
+      setActivePath(updated);
+      setLastMindmapPath(updated);
     }
   };
 
@@ -825,6 +846,7 @@ export function MindMapPage() {
         saveTimerRef.current = null;
       }
       setActivePath(null);
+      setLastMindmapPath('');
       setActiveDoc(null);
       setSelectedNodeIds([]);
     }

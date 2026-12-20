@@ -64,6 +64,8 @@ export function NotesPage() {
   const setDesktopSidebarCollapsed = useAppStore((s) => s.setNotesSidebarCollapsed);
   const sidebarWidth = useAppStore((s) => s.sidebarWidth);
   const setSidebarWidth = useAppStore((s) => s.setSidebarWidth);
+  const lastNotePath = useAppStore((s) => s.lastNotePath);
+  const setLastNotePath = useAppStore((s) => s.setLastNotePath);
   const [isResizingSidebar, setIsResizingSidebar] = useState(false);
 
   const [sortMode, setSortMode] = useState<TreeSortMode>('name');
@@ -116,6 +118,7 @@ export function NotesPage() {
         content: file.content,
         mtime: file.mtime,
       });
+      setLastNotePath(file.path);
       if (line && line > 0) {
         setTargetLine({ line, nonce: Date.now() });
       } else {
@@ -127,17 +130,20 @@ export function NotesPage() {
     } finally {
       setLoadingNote(false);
     }
-  }, [messages.notesPage.openNoteError]);
+  }, [messages.notesPage.openNoteError, setLastNotePath]);
 
-  // Initial load
+  // Initial load (restore last opened note if it still exists in the vault)
   useEffect(() => {
     let mounted = true;
     void refreshTree(sortMode).then((items) => {
       if (!mounted) return;
       if (!activeNote) {
-        const first = findFirstFile(items);
-        if (first) {
-          void openNote(first);
+        const preferred =
+          lastNotePath && fileExistsInTree(items, lastNotePath)
+            ? lastNotePath
+            : findFirstFile(items);
+        if (preferred) {
+          void openNote(preferred);
         }
       }
     });
@@ -227,8 +233,9 @@ export function NotesPage() {
       const res = await moveNoteEntry(activeNote.path, dest);
       await refreshTree(sortMode);
       setActiveNote((prev) => (prev ? { ...prev, path: res.to } : prev));
+      setLastNotePath(res.to);
     },
-    [activeNote, refreshTree, sortMode]
+    [activeNote, refreshTree, sortMode, setLastNotePath]
   );
 
   const handleSave = useCallback(
@@ -270,9 +277,11 @@ export function NotesPage() {
     if (activeNote) {
       if (activeNote.path === node.path) {
         setActiveNote((prev) => (prev ? { ...prev, path: res.to } : prev));
+        setLastNotePath(res.to);
       } else if (node.type === 'folder' && activeNote.path.startsWith(node.path + '/')) {
         const updated = res.to + activeNote.path.slice(node.path.length);
         setActiveNote((prev) => (prev ? { ...prev, path: updated } : prev));
+        setLastNotePath(updated);
       }
     }
   };
@@ -286,9 +295,11 @@ export function NotesPage() {
     if (activeNote) {
       if (activeNote.path === node.path) {
         setActiveNote((prev) => (prev ? { ...prev, path: res.to } : prev));
+        setLastNotePath(res.to);
       } else if (node.type === 'folder' && activeNote.path.startsWith(node.path + '/')) {
         const updated = res.to + activeNote.path.slice(node.path.length);
         setActiveNote((prev) => (prev ? { ...prev, path: updated } : prev));
+        setLastNotePath(updated);
       }
     }
   };
@@ -307,6 +318,7 @@ export function NotesPage() {
         await openNote(next);
       } else {
         setActiveNote(null);
+        setLastNotePath('');
       }
     }
   };
