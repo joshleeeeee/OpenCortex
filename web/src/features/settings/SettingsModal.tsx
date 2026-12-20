@@ -35,6 +35,7 @@ import {
   type ThemeMode,
   useAppStore,
 } from '../../stores/useAppStore';
+import { CODE_THEMES } from '../mindmap/codeThemes';
 import {
   DARK_PRESETS,
   getThemePreset,
@@ -262,6 +263,12 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
     setEditorMode,
     setEditorFontSize,
     setEditorWidth,
+    mindmapCodeTheme,
+    mindmapCodeTabSize,
+    mindmapCodeLineNumbers,
+    setMindmapCodeTheme,
+    setMindmapCodeTabSize,
+    setMindmapCodeLineNumbers,
     serverUrl,
     authToken,
     connectionStatus,
@@ -643,6 +650,84 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
                           <div className="text-[10px] text-oc-muted">
                             {st.widthOptions[key].hint}
                           </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </section>
+
+                <section className="rounded-xl border border-oc-border bg-oc-sidebar/50 p-4">
+                  <h4 className="text-xs font-semibold text-oc-text">{st.codeTabSizeTitle}</h4>
+                  <p className="mt-0.5 text-[11px] text-oc-muted">{st.codeTabSizeHint}</p>
+                  <div className="mt-3 grid grid-cols-3 gap-2 sm:max-w-md">
+                    {([2, 4, 8] as const).map((sz) => {
+                      const active = mindmapCodeTabSize === sz;
+                      return (
+                        <button
+                          key={sz}
+                          type="button"
+                          onClick={() => setMindmapCodeTabSize(sz)}
+                          className={`rounded-xl border px-3 py-2 text-center transition ${
+                            active
+                              ? 'border-oc-accent bg-oc-accent/10 text-oc-accent'
+                              : 'border-oc-border bg-oc-bg text-oc-text hover:bg-oc-elevated/60'
+                          }`}
+                        >
+                          <div className="font-mono text-xs font-semibold">{sz} spaces</div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </section>
+
+                <section className="rounded-xl border border-oc-border bg-oc-sidebar/50 p-4">
+                  <div className="flex items-center justify-between gap-4">
+                    <div>
+                      <h4 className="text-xs font-semibold text-oc-text">
+                        {st.codeLineNumbersTitle}
+                      </h4>
+                      <p className="mt-0.5 text-[11px] text-oc-muted">{st.codeLineNumbersHint}</p>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={mindmapCodeLineNumbers}
+                      onClick={() => setMindmapCodeLineNumbers(!mindmapCodeLineNumbers)}
+                      className={`relative h-5 w-9 shrink-0 rounded-full transition ${
+                        mindmapCodeLineNumbers ? 'bg-oc-accent' : 'bg-oc-border'
+                      }`}
+                    >
+                      <span
+                        className={`block h-3.5 w-3.5 rounded-full bg-white shadow transition-transform ${
+                          mindmapCodeLineNumbers ? 'translate-x-[18px]' : 'translate-x-1'
+                        }`}
+                      />
+                    </button>
+                  </div>
+                </section>
+
+                <section className="rounded-xl border border-oc-border bg-oc-sidebar/50 p-4">
+                  <h4 className="text-xs font-semibold text-oc-text">{st.codeThemeTitle}</h4>
+                  <p className="mt-0.5 text-[11px] text-oc-muted">{st.codeThemeHint}</p>
+                  <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
+                    {CODE_THEMES.map((ct) => {
+                      const active = mindmapCodeTheme === ct.id;
+                      return (
+                        <button
+                          key={ct.id}
+                          type="button"
+                          onClick={() => setMindmapCodeTheme(ct.id)}
+                          className={`flex items-center gap-2 rounded-xl border px-3 py-2 text-left transition ${
+                            active
+                              ? 'border-oc-accent bg-oc-accent/10 text-oc-accent'
+                              : 'border-oc-border bg-oc-bg text-oc-text hover:bg-oc-elevated/60'
+                          }`}
+                        >
+                          <span
+                            style={{ backgroundColor: ct.bg, borderColor: ct.keyword }}
+                            className="h-3.5 w-3.5 shrink-0 rounded-full border-2"
+                          />
+                          <span className="truncate text-xs font-medium">{ct.name}</span>
                         </button>
                       );
                     })}

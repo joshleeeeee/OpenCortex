@@ -1,4 +1,10 @@
 import type { BranchShape, MindMapLayout, MindMapSheet, TopicNode, TopicTextRun } from './types';
+import {
+  type CodeSegment,
+  hasMarkdownCode,
+  measureCodeContentSize,
+  parseNodeCodeSegments,
+} from './codeBlock';
 import { getNodeEquation, measureEquationSize } from './equation';
 import { getEffectiveRuns } from './richText';
 import { countDescendants } from './treeOps';
@@ -23,6 +29,9 @@ export interface PositionedNode {
   equation: string;
   equationWidth: number;
   equationHeight: number;
+  codeSegments?: CodeSegment[];
+  codeContentWidth?: number;
+  codeContentHeight?: number;
   markersHeight: number;
   markersWidth?: number;
   labelsHeight: number;
@@ -889,23 +898,39 @@ function measureNode(
     labelsWidth += measureTextWidth(lbl, 10.5, 500) + 16;
   }
 
+  // Optional inline code / fenced code block inside node title
+  const codeSegments = hasMarkdownCode(node.title)
+    ? parseNodeCodeSegments(node.title)
+    : undefined;
+  const codeSize = codeSegments
+    ? measureCodeContentSize(codeSegments, fontSize, lineHeight, wrapMaxWidth)
+    : { width: 0, height: 0 };
+  const codeContentWidth = codeSize.width;
+  const codeContentHeight = codeSize.height;
+
   const isImageOnly = !hasTitleText && !equationHeight && imageHeight > 0;
   const isMarkerOnly = markersCount > 0 && !hasTitleText && !equationHeight && !imageHeight;
-  const hasVisibleTitle = hasTitleText || (!equationHeight && !imageHeight && !isMarkerOnly);
+  const hasVisibleTitle =
+    hasTitleText && !codeSegments
+      ? true
+      : !hasTitleText && !equationHeight && !imageHeight && !isMarkerOnly;
   const effPadX = isImageOnly ? Math.min(padX, 6) : isMarkerOnly ? Math.min(padX, 8) : padX;
   const effPadY = isImageOnly ? Math.min(padY, 6) : isMarkerOnly ? Math.min(padY, 6) : padY;
 
   // Markers sit inline on the left of title/equation (matching XMind native) unless paired with an image.
   const hasInlineMarkers = markersCount > 0 && imageHeight === 0;
-  const markersGap = hasInlineMarkers && (hasTitleText || equationHeight > 0) ? 6 : 0;
+  const markersGap =
+    hasInlineMarkers && (hasTitleText || equationHeight > 0 || codeContentHeight > 0) ? 6 : 0;
   const markersWidth =
     markersCount > 0 ? markersCount * 20 - 4 + (hasInlineMarkers ? markersGap : 0) : 0;
   const markersHeight = markersCount > 0 && imageHeight > 0 ? 22 : 0;
   const inlineOffset = hasInlineMarkers ? markersWidth : 0;
 
   const textWidthForBox = !hasVisibleTitle ? badgesWidth : maxTextW + badgesWidth;
+  const codeWidthForBox = codeContentWidth > 0 ? codeContentWidth + badgesWidth : 0;
   const innerW = Math.max(
     textWidthForBox + inlineOffset,
+    codeWidthForBox + inlineOffset,
     equationWidth + inlineOffset,
     markersWidth,
     imageWidth,
@@ -914,7 +939,11 @@ function measureNode(
   const autoWidth = Math.ceil(innerW + effPadX * 2);
   const width = customBoxWidth !== null ? Math.max(customBoxWidth, autoWidth) : autoWidth;
 
-  let contentH = hasVisibleTitle ? titleLines.length * lineHeight : 0;
+  let contentH = hasVisibleTitle
+    ? titleLines.length * lineHeight
+    : codeContentHeight > 0
+      ? codeContentHeight
+      : 0;
   if (markersHeight > 0) contentH += markersHeight + 4;
   if (imageHeight > 0) {
     contentH += imageHeight + (hasVisibleTitle || equationHeight > 0 ? 8 : 0);
@@ -955,6 +984,9 @@ function measureNode(
     equation,
     equationWidth,
     equationHeight,
+    codeSegments,
+    codeContentWidth,
+    codeContentHeight,
     markersHeight,
     markersWidth,
     labelsHeight,

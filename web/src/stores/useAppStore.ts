@@ -45,6 +45,15 @@ const STORAGE_MM_WHEEL_MODE = 'opencortex.mindmapWheelMode';
 const STORAGE_ACTIVE_TAB = 'opencortex.activeTab';
 const STORAGE_LAST_NOTE_PATH = 'opencortex.lastNotePath';
 const STORAGE_LAST_MINDMAP_PATH = 'opencortex.lastMindmapPath';
+const STORAGE_MM_CODE_THEME = 'opencortex.mindmapCodeTheme';
+const STORAGE_MM_CODE_TAB_SIZE = 'opencortex.mindmapCodeTabSize';
+const STORAGE_MM_CODE_LINE_NUMBERS = 'opencortex.mindmapCodeLineNumbers';
+
+function readCodeTabSize(): 2 | 4 | 8 {
+  const n = Number(readStorage(STORAGE_MM_CODE_TAB_SIZE));
+  if (n === 2 || n === 4 || n === 8) return n;
+  return 4;
+}
 
 function readActiveTab(): AppTab {
   const raw = readStorage(STORAGE_ACTIVE_TAB);
@@ -175,9 +184,15 @@ interface AppState {
   mindmapWheelMode: 'pan' | 'zoom';
   lastNotePath: string;
   lastMindmapPath: string;
+  mindmapCodeTheme: string;
+  mindmapCodeTabSize: 2 | 4 | 8;
+  mindmapCodeLineNumbers: boolean;
   setActiveTab: (tab: AppTab) => void;
   setLastNotePath: (path: string) => void;
   setLastMindmapPath: (path: string) => void;
+  setMindmapCodeTheme: (themeId: string) => void;
+  setMindmapCodeTabSize: (size: 2 | 4 | 8) => void;
+  setMindmapCodeLineNumbers: (show: boolean) => void;
   setServerUrl: (url: string) => void;
   setAuthToken: (token: string) => void;
   setConnectionStatus: (status: ConnectionStatus) => void;
@@ -209,6 +224,9 @@ export const useAppStore = create<AppState>((set, get) => ({
   activeTab: readActiveTab(),
   lastNotePath: readStorage(STORAGE_LAST_NOTE_PATH),
   lastMindmapPath: readStorage(STORAGE_LAST_MINDMAP_PATH),
+  mindmapCodeTheme: readStorage(STORAGE_MM_CODE_THEME) || 'monokai',
+  mindmapCodeTabSize: readCodeTabSize(),
+  mindmapCodeLineNumbers: readStorage(STORAGE_MM_CODE_LINE_NUMBERS) !== 'false',
   serverUrl: readStorage(STORAGE_SERVER_URL),
   authToken: readStorage(STORAGE_AUTH_TOKEN),
   connectionStatus: 'checking',
@@ -244,6 +262,20 @@ export const useAppStore = create<AppState>((set, get) => ({
     const clean = path.trim();
     writeStorage(STORAGE_LAST_MINDMAP_PATH, clean);
     set({ lastMindmapPath: clean });
+  },
+  setMindmapCodeTheme: (themeId) => {
+    const clean = themeId.trim() || 'monokai';
+    writeStorage(STORAGE_MM_CODE_THEME, clean);
+    set({ mindmapCodeTheme: clean });
+  },
+  setMindmapCodeTabSize: (size) => {
+    const valid: 2 | 4 | 8 = size === 2 || size === 8 ? size : 4;
+    writeStorage(STORAGE_MM_CODE_TAB_SIZE, String(valid));
+    set({ mindmapCodeTabSize: valid });
+  },
+  setMindmapCodeLineNumbers: (show) => {
+    writeStorage(STORAGE_MM_CODE_LINE_NUMBERS, show ? 'true' : 'false');
+    set({ mindmapCodeLineNumbers: show });
   },
   setServerUrl: (serverUrl) => {
     const trimmed = serverUrl.trim().replace(/\/+$/, '');

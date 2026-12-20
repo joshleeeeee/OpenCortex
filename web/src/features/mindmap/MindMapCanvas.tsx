@@ -59,6 +59,14 @@ import {
 } from './layoutEngine';
 import { MarkerIcon } from './MarkerIcon';
 import {
+  buildFencedCodeTitle,
+  extractPrimaryFencedCode,
+  renderCodeSegmentsHtml,
+  subscribeCodeLanguagesReady,
+} from './codeBlock';
+import { getCodeTheme } from './codeThemes';
+import { NodeCodeEditor } from './NodeCodeEditor';
+import {
   areRunsEqual,
   getEffectiveRuns,
   parseEditorDomToRuns,
@@ -216,6 +224,11 @@ export const MindMapCanvas = forwardRef<MindMapCanvasHandle, MindMapCanvasProps>
     const { messages, t } = useI18n();
     const mw = messages.mindmapWorkspace;
     const activePresetId = useAppStore((s) => s.activePresetId);
+    const mindmapCodeTheme = useAppStore((s) => s.mindmapCodeTheme);
+    const setMindmapCodeTheme = useAppStore((s) => s.setMindmapCodeTheme);
+    const mindmapCodeTabSize = useAppStore((s) => s.mindmapCodeTabSize);
+    const mindmapCodeLineNumbers = useAppStore((s) => s.mindmapCodeLineNumbers);
+    const activeCodeTheme = useMemo(() => getCodeTheme(mindmapCodeTheme), [mindmapCodeTheme]);
     const preset = useMemo(() => getThemePreset(activePresetId), [activePresetId]);
     const sheetTheme = useMemo(() => resolveEffectiveSheetTheme(sheet, preset), [sheet, preset]);
 
@@ -251,9 +264,24 @@ export const MindMapCanvas = forwardRef<MindMapCanvasHandle, MindMapCanvasProps>
     const eqTextareaRef = useRef<HTMLTextAreaElement | null>(null);
     const [eqFontVersion, setEqFontVersion] = useState(0);
 
+    const [editingCodeId, setEditingCodeId] = useState<string | null>(null);
+    const [codeMeta, setCodeMeta] = useState<{
+      lang: string;
+      code: string;
+      before: string;
+      after: string;
+    } | null>(null);
+
     useEffect(() => {
       return subscribeEquationFontsReady(() => {
         setEqFontVersion((v) => v + 1);
+      });
+    }, []);
+
+    const [codeLangVersion, setCodeLangVersion] = useState(0);
+    useEffect(() => {
+      return subscribeCodeLanguagesReady(() => {
+        setCodeLangVersion((v) => v + 1);
       });
     }, []);
 
@@ -484,6 +512,8 @@ export const MindMapCanvas = forwardRef<MindMapCanvasHandle, MindMapCanvasProps>
     useEffect(() => {
       setEditingId(null);
       setEditingEqId(null);
+      setEditingCodeId(null);
+      setCodeMeta(null);
       setContextMenu(null);
       setHoveredNote(null);
       setBranchShapeMenuOpen(false);
@@ -650,6 +680,54 @@ export const MindMapCanvas = forwardRef<MindMapCanvasHandle, MindMapCanvasProps>
 
     const cancelEquationEdit = useCallback(() => {
       setEditingEqId(null);
+      requestAnimationFrame(() => containerRef.current?.focus());
+    }, []);
+
+    const openCodeEditor = useCallback(
+      (nodeId: string) => {
+        const pn = layoutResultRef.current.nodes.find((n) => n.id === nodeId);
+        if (!pn) return;
+        const parsed = extractPrimaryFencedCode(pn.node.title || '');
+        if (!parsed) {
+          startEditing(nodeId);
+          return;
+        }
+        setEditingId(null);
+        setEditingEqId(null);
+        setHoveredNote(null);
+        onSelectNodes([nodeId]);
+        setCodeMeta(parsed);
+        setEditingCodeId(nodeId);
+      },
+      [onSelectNodes, startEditing]
+    );
+
+    const commitCodeEdit = useCallback(
+      (lang: string, code: string) => {
+        if (!editingCodeId || !codeMeta) return;
+        const targetId = editingCodeId;
+        const nextTitle = buildFencedCodeTitle(lang, code, codeMeta.before, codeMeta.after);
+        const pn = layoutResultRef.current.nodes.find((n) => n.id === targetId);
+        setEditingCodeId(null);
+        setCodeMeta(null);
+        if (pn && nextTitle !== pn.node.title) {
+          onUpdateRoot(
+            updateNode(sheet.rootTopic, targetId, (n) => ({
+              ...n,
+              title: nextTitle,
+              richTitle: undefined,
+            })),
+            'push'
+          );
+        }
+        requestAnimationFrame(() => containerRef.current?.focus());
+      },
+      [editingCodeId, codeMeta, sheet.rootTopic, onUpdateRoot]
+    );
+
+    const cancelCodeEdit = useCallback(() => {
+      setEditingCodeId(null);
+      setCodeMeta(null);
       requestAnimationFrame(() => containerRef.current?.focus());
     }, []);
 
@@ -2362,8 +2440,11 @@ export const MindMapCanvas = forwardRef<MindMapCanvasHandle, MindMapCanvasProps>
                 const markersCount = pn.node.markers?.length ?? 0;
                 const isMarkerOnly =
                   markersCount > 0 && !hasTitleText && !pn.equationHeight && !pn.imageHeight;
+                const hasCodeBlock = Boolean(pn.codeSegments && pn.codeContentHeight);
                 const hasVisibleTitle =
-                  hasTitleText || (!pn.equationHeight && !pn.imageHeight && !isMarkerOnly);
+                  hasTitleText && !hasCodeBlock
+                    ? true
+                    : !hasTitleText && !pn.equationHeight && !pn.imageHeight && !isMarkerOnly;
                 const inlineMarkersW =
                   pn.markersHeight === 0 && markersCount > 0
                     ? (pn.markersWidth ?? markersCount * 20)
@@ -2386,7 +2467,11 @@ export const MindMapCanvas = forwardRef<MindMapCanvasHandle, MindMapCanvasProps>
                   cursorY += pn.imageHeight + (hasVisibleTitle || pn.equationHeight > 0 ? 8 : 0);
                 }
                 const textStartY = cursorY;
-                const titleBlockH = hasVisibleTitle ? pn.titleLines.length * pn.lineHeight : 0;
+                const titleBlockH = hasVisibleTitle
+                  ? pn.titleLines.length * pn.lineHeight
+                  : hasCodeBlock
+                    ? (pn.codeContentHeight ?? 0)
+                    : 0;
                 const equationY = textStartY + titleBlockH + (hasTitleText && pn.equationHeight > 0 ? 6 : 0);
 
                 const hasChildren = Boolean(pn.node.children && pn.node.children.length > 0);
@@ -2416,6 +2501,8 @@ export const MindMapCanvas = forwardRef<MindMapCanvasHandle, MindMapCanvasProps>
                       e.stopPropagation();
                       if (!hasTitleText && pn.equation) {
                         openEquationEditor(pn.id);
+                      } else if (pn.codeSegments?.some((s) => s.kind === 'code')) {
+                        openCodeEditor(pn.id);
                       } else {
                         startEditing(pn.id);
                       }
@@ -2648,6 +2735,54 @@ export const MindMapCanvas = forwardRef<MindMapCanvasHandle, MindMapCanvasProps>
                               />
                             ))}
                         </g>
+                      );
+                    })()}
+
+                    {/* Markdown Inline Code / Fenced Code Block */}
+                    {hasCodeBlock && pn.codeSegments && editingCodeId !== pn.id && (() => {
+                      const resolvedAlign: 'left' | 'center' | 'right' =
+                        pn.node.style?.textAlign ??
+                        (isRoot || (sheet.layout === 'org-down' && !isBorderless)
+                          ? 'center'
+                          : 'left');
+                      const codeLeft = pn.x + padX + inlineMarkersW;
+                      const codeWidth = Math.max(
+                        24,
+                        pn.width - padX * 2 - inlineMarkersW - pn.badgesWidth
+                      );
+                      return (
+                        <foreignObject
+                          x={codeLeft}
+                          y={textStartY}
+                          width={codeWidth}
+                          height={Math.max(18, pn.codeContentHeight ?? 18)}
+                          style={{ overflow: 'visible', cursor: 'pointer' }}
+                          onDoubleClick={(e) => {
+                            e.stopPropagation();
+                            if (pn.codeSegments?.some((s) => s.kind === 'code')) {
+                              openCodeEditor(pn.id);
+                            } else {
+                              startEditing(pn.id);
+                            }
+                          }}
+                        >
+                          <div
+                            style={{ width: '100%', height: '100%', fontFamily: fontStack }}
+                            dangerouslySetInnerHTML={{
+                              __html: renderCodeSegmentsHtml(pn.codeSegments, {
+                                fontSize: pn.fontSize,
+                                lineHeight: pn.lineHeight,
+                                isDark: sheetTheme.polarity === 'dark',
+                                textColor,
+                                align: resolvedAlign,
+                                codeTheme: activeCodeTheme,
+                                tabSize: mindmapCodeTabSize,
+                                showLineNumbers: mindmapCodeLineNumbers,
+                              }),
+                            }}
+                            data-code-lang-v={codeLangVersion}
+                          />
+                        </foreignObject>
                       );
                     })()}
 
@@ -3090,6 +3225,25 @@ export const MindMapCanvas = forwardRef<MindMapCanvasHandle, MindMapCanvasProps>
                     el.innerHTML === '<br>'
                   ) {
                     el.innerHTML = '';
+                    return;
+                  }
+                  if (!editingId) return;
+                  const raw = (el.innerText ?? el.textContent ?? '').replace(/\u00a0/g, ' ');
+                  const trigger = raw.match(/^(?:([\s\S]*?)\r?\n)?```([a-zA-Z0-9_+#.-]*)[ \t]$/);
+                  if (trigger) {
+                    const targetId = editingId;
+                    const before = (trigger[1] ?? '').trim();
+                    const lang = (trigger[2] ?? '').trim().toLowerCase() || 'text';
+                    editingCommitLockRef.current = true;
+                    setEditingId(null);
+                    setEditingEqId(null);
+                    setHoveredNote(null);
+                    onSelectNodes([targetId]);
+                    setCodeMeta({ lang, code: '', before, after: '' });
+                    setEditingCodeId(targetId);
+                    requestAnimationFrame(() => {
+                      editingCommitLockRef.current = false;
+                    });
                   }
                 }}
                 onPaste={(e) => {
@@ -3140,6 +3294,64 @@ export const MindMapCanvas = forwardRef<MindMapCanvasHandle, MindMapCanvasProps>
                 className="absolute z-30 select-text whitespace-pre-wrap break-words border-2 border-oc-accent px-3 py-1.5 leading-snug shadow-2xl outline-none"
               />
             </>
+          );
+        })()}
+
+        {/* In-Place Canvas CodeMirror 6 Code Block Editor (Sublime-like, no autocomplete) */}
+        {editingCodeId && codeMeta && (() => {
+          const codeNode = layoutResult.nodes.find((n) => n.id === editingCodeId);
+          if (!codeNode) return null;
+          const isRoot = codeNode.depth === 0;
+          const isMain = codeNode.depth === 1;
+          const padX =
+            codeNode.padX ??
+            (isRoot ? 22 : isMain ? (codeNode.borderless ? 8 : 14) : codeNode.borderless ? 7 : 12);
+          const padY =
+            codeNode.padY ??
+            (isRoot ? 11 : isMain ? (codeNode.borderless ? 4 : 8) : codeNode.borderless ? 3 : 6);
+          const markersCount = codeNode.node.markers?.length ?? 0;
+          const inlineMarkersW =
+            codeNode.markersHeight === 0 && markersCount > 0
+              ? (codeNode.markersWidth ?? markersCount * 20)
+              : 0;
+          const cardX = codeNode.x + padX + inlineMarkersW;
+          const cardY = codeNode.y + padY + (codeNode.markersHeight > 0 ? codeNode.markersHeight + 4 : 0) + (codeNode.imageHeight > 0 ? codeNode.imageHeight + 8 : 0);
+          const cardW = Math.max(120, codeNode.width - padX * 2 - inlineMarkersW - codeNode.badgesWidth);
+          const cardH = Math.max(48, codeNode.codeContentHeight ?? codeNode.height - padY * 2);
+          const containerW = containerRef.current?.clientWidth ?? 900;
+          const containerH = containerRef.current?.clientHeight ?? 600;
+          const popW = Math.min(Math.max(240, Math.round(cardW * view.zoom)), Math.max(240, containerW - 16));
+          const popH = Math.round(cardH * view.zoom);
+          const rawLeft = view.x + cardX * view.zoom;
+          const rawTop = view.y + cardY * view.zoom;
+          const maxH = Math.max(180, containerH - 24);
+          const minH = Math.min(popH, maxH);
+          const popLeft = Math.max(8, Math.min(rawLeft, containerW - popW - 8));
+          const popTop = Math.max(8, Math.min(rawTop, containerH - minH - 8));
+          return (
+            <NodeCodeEditor
+              key={editingCodeId}
+              initialLang={codeMeta.lang}
+              initialCode={codeMeta.code}
+              autoOpenLangPicker={codeMeta.code === '' && codeMeta.lang === 'text'}
+              codeThemeId={mindmapCodeTheme}
+              onChangeCodeTheme={setMindmapCodeTheme}
+              tabSize={mindmapCodeTabSize}
+              showLineNumbers={mindmapCodeLineNumbers}
+              zoom={view.zoom}
+              baseFontSize={codeNode.fontSize}
+              left={popLeft}
+              top={popTop}
+              width={popW}
+              minHeight={minH}
+              maxHeight={maxH}
+              titleLabel={mw.codeBlock}
+              hintLabel={mw.codeBlockHint}
+              saveLabel={mw.equationSave}
+              cancelLabel={mw.equationCancel}
+              onSave={commitCodeEdit}
+              onCancel={cancelCodeEdit}
+            />
           );
         })()}
 
