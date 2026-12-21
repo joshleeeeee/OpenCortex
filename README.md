@@ -9,17 +9,17 @@
 
 **OpenCortex** is a local-first personal productivity hub built for clarity, speed, and full data ownership. It combines three decoupled modules in a single lightweight shell:
 
-1. **Markdown Notes** — Obsidian-like live preview, folder tree, instant full-text search (SQLite FTS5), and lossless local image/video embedding.
-2. **Mind Maps** — XMind-compatible `.xmind` import/export, fast JSON primary format, and tiered lossless image viewing (sharp thumbnails on the canvas, 100% original image in the lightbox).
-3. **Calendar & TODO** — TickTick-style lists, priorities, subtasks, recurring tasks (RRULE), month/week/day timeline views, plus Android offline caching, exact reminders, and a native Home Screen Widget.
+1. **Markdown Notes** — Obsidian-like live preview (CodeMirror 6), Mermaid diagram rendering, folder tree, instant full-text search (SQLite FTS5), and lossless local image/video embedding.
+2. **Mind Maps** — Custom canvas engine with `.mm.json` primary format, XMind-compatible `.xmind` import/export, sheet themes, boundaries & markers, KaTeX equation editing, in-place code blocks (Lezer highlighting with 5 switchable themes), and tiered lossless image viewing (800px thumbnails on the canvas, 100% original image in the lightbox).
+3. **Calendar & TODO** — Lists & Inbox, priorities, subtasks, RRULE recurrence, macOS-style Day/Week/Month calendar views (24h timeline, 15-min drag/resize, inline edit, keyboard shortcuts), incremental `/api/todos/sync`, plus planned Android offline caching, exact reminders, and a native Home Screen Widget.
 
-> Everything—notes, mind maps, lossless images, and videos—lives locally on your PC inside a single plain directory (`vault/`). Your Android phone connects over LAN or Tailscale.
+> **Workspace & UX**: Bilingual EN/ZH interface, Light / Dark / Pure Black OLED themes, custom global context menus, unified dropdown components, and session state persistence across reloads. Everything—notes, mind maps, lossless images, and videos—lives locally on your PC inside a single plain directory (`vault/`). Your Android phone connects over LAN or Tailscale.
 
 ## Architecture
 
 ```text
 PC Host (Single Go Binary + go:embed)
-  ├── Local vault/ (notes/*.md, mindmaps/*.json, assets/originals/, assets/thumbs/, data/vault.db)
+  ├── Local vault/ (notes/*.md, mindmaps/*.mm.json, assets/originals/, assets/thumbs/, data/vault.db)
   ├── HTTP/REST API + HTTP Range video streaming + FTS5 full-text search
   └── Embedded React/TS Web UI (accessible from PC browser)
 
@@ -31,6 +31,26 @@ Android App (Capacitor 6 APK)
 ```
 
 See [docs/PRD.md](./docs/PRD.md) and [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) for the full design.
+
+## Data & Asset Storage
+
+All user data stays inside the single plain `vault/` directory:
+
+```text
+vault/
+├── notes/                              # Plain .md files (folder hierarchy preserved)
+├── mindmaps/                           # Plain .mm.json files (folder hierarchy preserved)
+├── assets/
+│   ├── originals/<hash[:2]>/<sha256><ext>  # Lossless originals (SHA-256 deduplicated)
+│   └── thumbs/                         # Auto-generated 800px max-edge raster thumbnails
+└── data/
+    └── vault.db                        # SQLite (WAL): FTS5 index, assets_meta, TODO/Calendar
+```
+
+- **Markdown Notes (`vault/notes/*.md`)** — Saved as plain `.md` files preserving the real folder structure so external editors (e.g., Obsidian, VS Code) can read and back them up directly. Full-text search is backed by the SQLite FTS5 `notes_index` virtual table (`unicode61`).
+- **Mind Maps (`vault/mindmaps/*.mm.json`)** — Stored as plain JSON referencing media strictly by `assetHash` (no Base64 bloat). Importing `.xmind` extracts embedded media into the asset store; exporting `.xmind` reads lossless originals back by `assetHash` and repacks them.
+- **Media Assets (`vault/assets/`)** — Uploaded files are streamed through SHA-256 for content-addressed deduplication under `assets/originals/<hash[:2]>/<sha256><ext>`. Raster images automatically get an 800px max-edge thumbnail in `assets/thumbs/` for smooth canvas rendering while the lightbox loads the 100% original. Videos stream via HTTP Range requests. Metadata lives in `assets_meta`, and `POST /api/assets/gc` scans `.md` and `.mm.json` references to remove orphan files.
+- **Calendar & TODO (`vault/data/vault.db`)** — Stored in SQLite (WAL mode with foreign keys) across `todo_lists`, `todos`, and `todo_subtasks`, with `updated_at` and `deleted_at` soft-delete tombstones enabling Last-Write-Wins incremental sync via `/api/todos/sync`.
 
 ## Repository Layout
 
@@ -49,8 +69,9 @@ opencortex/
 │       └── webui/            # go:embed target for built frontend assets
 ├── web/                      # React + TypeScript + Vite + Tailwind + Capacitor
 │   └── src/
-│       ├── components/       # Shared responsive shell (desktop rail / mobile tabs)
+│       ├── components/       # Shared shell, custom context menus, unified Select dropdown
 │       ├── features/         # Independent tabs: notes, mindmap, todo
+│       ├── i18n/             # Bilingual EN/ZH message catalogs
 │       ├── services/         # API client (supports LAN/Tailscale host + token)
 │       └── stores/           # Zustand app state
 ├── Dockerfile                # Multi-stage container build
@@ -112,9 +133,9 @@ Data is persisted in `./vault` mounted to `/data/vault`.
 ## Roadmap
 
 - [x] **Phase 0**: Open-source monorepo scaffold, PRD, architecture, CI, and Docker setup
-- [ ] **Phase 1**: Go vault API + Markdown live preview, FTS5 search, lossless image & Range video playback
-- [ ] **Phase 2**: Mind map editor (`simple-mind-map`), thumbnail/original lightbox pipeline, `.xmind` import/export
-- [ ] **Phase 3**: Calendar/TODO lists, RRULE recurrence, timeline drag-and-drop, incremental `/sync` API
+- [x] **Phase 1**: Go vault API + Markdown live preview (CodeMirror 6 + Mermaid), FTS5 search, lossless image & Range video playback, EN/ZH i18n, and Light/Dark/OLED themes
+- [x] **Phase 2**: Custom mind map canvas engine (`.mm.json`), `.xmind` import/export, sheet themes, boundaries & markers, KaTeX equations, in-place code blocks (Lezer), and thumbnail/original lightbox pipeline
+- [x] **Phase 3**: Calendar & TODO lists, RRULE recurrence, macOS-style Day/Week/Month timeline with drag/resize/inline edit/shortcuts, global custom context menus, unified Select, and incremental `/api/todos/sync` API
 - [ ] **Phase 4**: Android Capacitor packaging, offline cache, exact `AlarmManager` notifications, Jetpack Glance widget
 - [ ] **Future (`module/ai`)**: Optional local / BYOK AI features (summarization, semantic search, note-to-mindmap)
 
