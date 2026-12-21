@@ -7,15 +7,16 @@
       content="width=device-width, initial-scale=1.0, viewport-fit=cover"
     />
     <title>OpenCortex</title>
+    <link rel="icon" type="image/png" href="/appicon.png" />
     <script>
       (function () {
         try {
-          var mode = localStorage.getItem('opencortex.theme') || 'system';
+          var mode = localStorage.getItem('opencortex.theme') || 'dark';
           var prefersDark =
             window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
           var isDark = mode === 'dark' || (mode === 'system' && prefersDark);
           var lightPreset = localStorage.getItem('opencortex.lightPreset') || 'snow-minimal';
-          var darkPreset = localStorage.getItem('opencortex.darkPreset') || 'midnight-slate';
+          var darkPreset = localStorage.getItem('opencortex.darkPreset') || 'oled-black';
           var presetId = isDark ? darkPreset : lightPreset;
           var bgMap = {
             'snow-minimal': '#ffffff',
@@ -41,11 +42,15 @@
           if (bgMap[presetId]) {
             root.style.backgroundColor = bgMap[presetId];
           }
+          var rawZoom = parseFloat(localStorage.getItem('opencortex.uiZoom') || '1');
+          if (isFinite(rawZoom) && rawZoom >= 0.8 && rawZoom <= 1.5 && rawZoom !== 1) {
+            root.style.zoom = String(rawZoom);
+          }
         } catch (e) {}
       })();
     </script>
-    <script type="module" crossorigin src="/assets/index-CTq_rcz-.js"></script>
-    <link rel="stylesheet" crossorigin href="/assets/index-BXBAATdr.css">
+    <script type="module" crossorigin src="/assets/index-BBBFts3G.js"></script>
+    <link rel="stylesheet" crossorigin href="/assets/index-d0LZyIeY.css">
   </head>
   <body class="bg-oc-bg text-oc-text antialiased">
     <div id="root"></div>

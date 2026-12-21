@@ -1,18 +1,56 @@
-import { useAppStore } from '../stores/useAppStore';
+import { type SystemStatus, useAppStore } from '../stores/useAppStore';
 
 export interface HealthResponse {
   status: string;
   service: string;
   auth: boolean;
+  version?: string;
+}
+
+export interface SetupPayload {
+  vaultDir: string;
+  password?: string;
+  closeToTray?: boolean;
+  allowLan?: boolean;
+}
+
+export interface SetupResponse {
+  ok: boolean;
+  token: string;
+  status: SystemStatus;
+}
+
+export interface LoginResponse {
+  ok: boolean;
+  token: string;
+  expiresAt: number;
+}
+
+export interface ChangePasswordResponse {
+  ok: boolean;
+  hasPassword: boolean;
+  token: string;
+}
+
+export interface UpdateCheckResponse {
+  currentVersion: string;
+  latestVersion: string;
+  hasUpdate: boolean;
+  releaseUrl: string;
+  releaseNotes: string;
+  assetName: string;
+  assetUrl: string;
+  assetSize: number;
+  checkedAt: number;
 }
 
 /**
  * Performs a request against the configured OpenCortex Go server.
- * When serverUrl is empty (PC browser / Vite dev proxy), relative URLs are used.
+ * When serverUrl is empty (PC browser / Vite dev proxy / Wails), relative URLs are used.
  * On Android (Capacitor), configure serverUrl to your PC's LAN or Tailscale address.
  */
 export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const { serverUrl, authToken } = useAppStore.getState();
+  const { serverUrl, authToken, setLocked } = useAppStore.getState();
   const base = serverUrl.replace(/\/+$/, '');
   const headers = new Headers(init.headers);
 
@@ -29,6 +67,15 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
   });
 
   if (!res.ok) {
+    if (
+      res.status === 401 &&
+      !path.startsWith('/api/auth/login') &&
+      !path.startsWith('/api/auth/password') &&
+      !path.startsWith('/api/auth/verify')
+    ) {
+      setLocked(true);
+    }
+
     let message = `${res.status}: ${res.statusText}`;
     try {
       const data = (await res.json()) as { error?: string };
@@ -52,7 +99,6 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
 export function resolveAssetUrl(rawUrl: string): string {
   const url = rawUrl.trim();
   if (!url) return '';
-  // Leave external / data / blob URLs untouched.
   if (/^(https?:|data:|blob:)/i.test(url) && !url.includes('/api/assets/')) {
     return url;
   }
@@ -75,4 +121,59 @@ export async function checkHealth(): Promise<HealthResponse> {
 
 export async function verifyAuth(): Promise<{ ok: boolean }> {
   return apiFetch<{ ok: boolean }>('/api/auth/verify', { method: 'POST' });
+}
+
+export async function fetchSystemStatus(): Promise<SystemStatus> {
+  return apiFetch<SystemStatus>('/api/system/status');
+}
+
+export async function submitSetup(payload: SetupPayload): Promise<SetupResponse> {
+  return apiFetch<SetupResponse>('/api/system/setup', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function switchVault(vaultDir: string): Promise<{ ok: boolean; vaultDir: string }> {
+  return apiFetch<{ ok: boolean; vaultDir: string }>('/api/system/vault', {
+    method: 'POST',
+    body: JSON.stringify({ vaultDir }),
+  });
+}
+
+export async function updateSystemPreferences(prefs: {
+  closeToTray?: boolean;
+  allowLan?: boolean;
+}): Promise<{ ok: boolean; closeToTray: boolean; allowLan: boolean }> {
+  return apiFetch<{ ok: boolean; closeToTray: boolean; allowLan: boolean }>(
+    '/api/system/preferences',
+    {
+      method: 'PUT',
+      body: JSON.stringify(prefs),
+    }
+  );
+}
+
+export async function loginWithPassword(
+  password: string,
+  remember: boolean
+): Promise<LoginResponse> {
+  return apiFetch<LoginResponse>('/api/auth/login', {
+    method: 'POST',
+    body: JSON.stringify({ password, remember }),
+  });
+}
+
+export async function changePassword(
+  currentPassword: string,
+  newPassword: string
+): Promise<ChangePasswordResponse> {
+  return apiFetch<ChangePasswordResponse>('/api/auth/password', {
+    method: 'POST',
+    body: JSON.stringify({ currentPassword, newPassword }),
+  });
+}
+
+export async function checkForUpdates(force = false): Promise<UpdateCheckResponse> {
+  return apiFetch<UpdateCheckResponse>(`/api/system/update-check${force ? '?force=1' : ''}`);
 }

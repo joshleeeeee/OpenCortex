@@ -8,6 +8,7 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronRight, type LucideIcon } from 'lucide-react';
+import { getEffectiveUiZoom } from '../stores/useAppStore';
 
 export interface ContextMenuItemEntry {
   type?: 'item';
@@ -77,17 +78,23 @@ function SubmenuPanel({
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
+    const z = getEffectiveUiZoom();
     const rect = el.getBoundingClientRect();
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
+    const vw = window.innerWidth / z;
+    const vh = window.innerHeight / z;
+    const rw = rect.width / z;
+    const rh = rect.height / z;
+    const aLeft = anchorRect.left / z;
+    const aRight = anchorRect.right / z;
+    const aTop = anchorRect.top / z;
 
-    let left = anchorRect.right + 4;
-    if (left + rect.width + VIEWPORT_MARGIN > vw) {
-      left = Math.max(VIEWPORT_MARGIN, anchorRect.left - rect.width - 4);
+    let left = aRight + 4;
+    if (left + rw + VIEWPORT_MARGIN > vw) {
+      left = Math.max(VIEWPORT_MARGIN, aLeft - rw - 4);
     }
-    let top = anchorRect.top - 6;
-    if (top + rect.height + VIEWPORT_MARGIN > vh) {
-      top = Math.max(VIEWPORT_MARGIN, vh - rect.height - VIEWPORT_MARGIN);
+    let top = aTop - 6;
+    if (top + rh + VIEWPORT_MARGIN > vh) {
+      top = Math.max(VIEWPORT_MARGIN, vh - rh - VIEWPORT_MARGIN);
     }
     setPos((prev) =>
       prev.left === left && prev.top === top && prev.ready
@@ -251,17 +258,20 @@ export function ContextMenu({ open, x, y, entries, onClose }: ContextMenuProps) 
 
   useLayoutEffect(() => {
     if (!open || !menuRef.current) return;
+    const z = getEffectiveUiZoom();
     const rect = menuRef.current.getBoundingClientRect();
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
+    const vw = window.innerWidth / z;
+    const vh = window.innerHeight / z;
+    const rw = rect.width / z;
+    const rh = rect.height / z;
 
-    let left = x;
-    let top = y;
-    if (left + rect.width + VIEWPORT_MARGIN > vw) {
-      left = Math.max(VIEWPORT_MARGIN, vw - rect.width - VIEWPORT_MARGIN);
+    let left = x / z;
+    let top = y / z;
+    if (left + rw + VIEWPORT_MARGIN > vw) {
+      left = Math.max(VIEWPORT_MARGIN, vw - rw - VIEWPORT_MARGIN);
     }
-    if (top + rect.height + VIEWPORT_MARGIN > vh) {
-      top = Math.max(VIEWPORT_MARGIN, vh - rect.height - VIEWPORT_MARGIN);
+    if (top + rh + VIEWPORT_MARGIN > vh) {
+      top = Math.max(VIEWPORT_MARGIN, vh - rh - VIEWPORT_MARGIN);
     }
     setPos((prev) =>
       prev.left === left && prev.top === top && prev.ready

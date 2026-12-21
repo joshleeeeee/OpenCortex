@@ -2,6 +2,7 @@ import { type ReactNode, useState } from 'react';
 import {
   CalendarCheck2,
   FileText,
+  Lock,
   Moon,
   Network,
   Settings,
@@ -26,7 +27,20 @@ const NAV_ITEMS: NavItem[] = [
 ];
 
 export function Layout({ children }: { children: ReactNode }) {
-  const { activeTab, setActiveTab, connectionStatus, resolvedTheme, toggleTheme } = useAppStore();
+  const {
+    activeTab,
+    setActiveTab,
+    connectionStatus,
+    resolvedTheme,
+    toggleTheme,
+    systemStatus,
+    clearSessionToken,
+    setLocked,
+  } = useAppStore();
+  const handleLockNow = () => {
+    clearSessionToken();
+    setLocked(true);
+  };
   const { messages, resolvedLanguage, toggleLanguage } = useI18n();
   const [settingsOpen, setSettingsOpen] = useState(false);
 
@@ -54,12 +68,13 @@ export function Layout({ children }: { children: ReactNode }) {
       {/* Desktop Left Navigation Rail */}
       <aside className="hidden w-16 shrink-0 flex-col items-center justify-between border-r border-oc-border bg-oc-rail py-4 md:flex">
         <div className="flex flex-col items-center gap-2">
-          <div
-            className="mb-4 flex h-10 w-10 items-center justify-center rounded-xl bg-oc-accent text-sm font-bold text-white shadow-sm"
+          <img
+            src="/appicon.png"
+            alt="OpenCortex"
             title="OpenCortex"
-          >
-            OC
-          </div>
+            className="mb-4 h-10 w-10 rounded-xl object-contain shadow-sm"
+            draggable={false}
+          />
           {NAV_ITEMS.map(({ id, labelKey, icon: Icon }) => {
             const label = messages.nav[labelKey];
             const active = activeTab === id;
@@ -100,6 +115,17 @@ export function Layout({ children }: { children: ReactNode }) {
           >
             <ThemeIcon className="h-4 w-4" />
           </button>
+          {systemStatus?.hasPassword && (
+            <button
+              type="button"
+              onClick={handleLockNow}
+              className="flex h-9 w-9 items-center justify-center rounded-lg text-oc-muted transition hover:bg-oc-elevated hover:text-oc-text"
+              title={messages.auth.lockNow}
+              aria-label={messages.auth.lockNow}
+            >
+              <Lock className="h-4 w-4" />
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setSettingsOpen(true)}
@@ -155,6 +181,17 @@ export function Layout({ children }: { children: ReactNode }) {
           >
             <ThemeIcon className="h-4 w-4" />
           </button>
+          {systemStatus?.hasPassword && (
+            <button
+              type="button"
+              onClick={handleLockNow}
+              className="rounded-lg p-1.5 text-oc-muted hover:bg-oc-elevated hover:text-oc-text"
+              title={messages.auth.lockNow}
+              aria-label={messages.auth.lockNow}
+            >
+              <Lock className="h-4 w-4" />
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setSettingsOpen(true)}

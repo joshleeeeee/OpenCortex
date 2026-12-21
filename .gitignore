@@ -52,3 +52,7 @@ Desktop.ini
 .idea/
 *.swp
 *.swo
+
+# Desktop (Wails)
+desktop/build/bin/
+desktop/frontend/wailsjs/

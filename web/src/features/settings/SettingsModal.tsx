@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
+  BookOpen,
   Check,
   CheckCircle2,
   Code2,
@@ -42,6 +43,9 @@ import {
   LIGHT_PRESETS,
   type ThemePreset,
 } from '../../themes/presets';
+import { SecuritySettingsCard } from './SecuritySettingsCard';
+import { UpdateCheckerCard } from './UpdateCheckerCard';
+import { VaultSwitchCard } from './VaultSwitchCard';
 
 type SettingsTab = 'appearance' | 'editor' | 'connection' | 'storage' | 'about';
 
@@ -568,7 +572,19 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
                 <section className="rounded-xl border border-oc-border bg-oc-sidebar/40 p-4">
                   <h4 className="text-xs font-semibold text-oc-text">{st.defaultModeTitle}</h4>
                   <p className="mt-0.5 text-[11px] text-oc-muted">{st.defaultModeHint}</p>
-                  <div className="mt-3 grid grid-cols-2 gap-2.5 sm:max-w-sm">
+                  <div className="mt-3 grid grid-cols-3 gap-2.5 sm:max-w-md">
+                    <button
+                      type="button"
+                      onClick={() => setEditorMode('reading')}
+                      className={`flex items-center justify-center gap-1.5 rounded-xl border py-2.5 text-xs font-medium transition ${
+                        editorMode === 'reading'
+                          ? 'border-oc-accent bg-oc-accent/10 text-oc-accent'
+                          : 'border-oc-border bg-oc-bg text-oc-muted hover:text-oc-text'
+                      }`}
+                    >
+                      <BookOpen className="h-3.5 w-3.5" />
+                      <span>{messages.editor.modeReading}</span>
+                    </button>
                     <button
                       type="button"
                       onClick={() => setEditorMode('live')}
@@ -830,11 +846,17 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
                     </button>
                   </div>
                 </div>
+
+                <div className="h-px bg-oc-border" />
+
+                <SecuritySettingsCard />
               </div>
             )}
 
             {tab === 'storage' && (
               <div className="space-y-5">
+                <VaultSwitchCard />
+
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                   <div className="rounded-xl border border-oc-border bg-oc-sidebar/50 p-4">
                     <div className="text-[11px] text-oc-muted">{st.storageNotesCard}</div>
@@ -987,14 +1009,19 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
             {tab === 'about' && (
               <div className="space-y-5">
                 <div className="flex items-center gap-4 rounded-xl border border-oc-border bg-oc-sidebar/50 p-4">
-                  <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-oc-accent text-base font-bold text-white shadow-sm">
-                    OC
-                  </div>
+                  <img
+                    src="/appicon.png"
+                    alt="OpenCortex"
+                    className="h-12 w-12 shrink-0 rounded-2xl object-contain shadow-sm"
+                    draggable={false}
+                  />
                   <div>
                     <h4 className="text-sm font-semibold text-oc-text">OpenCortex</h4>
                     <p className="mt-0.5 text-xs text-oc-muted">{st.aboutTagline}</p>
                   </div>
                 </div>
+
+                <UpdateCheckerCard />
 
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                   <div className="rounded-xl border border-oc-border bg-oc-bg p-3.5">

@@ -9,8 +9,103 @@ permissions:
   contents: write
 
 jobs:
-  release:
-    name: Build & Publish Release
+  build-desktop-windows:
+    name: Windows Desktop (NSIS + Portable)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+          cache-dependency-path: desktop/go.sum
+
+      - name: Build frontend & sync embed
+        shell: pwsh
+        run: |
+          Push-Location web
+          if (Test-Path package-lock.json) { npm ci } else { npm install }
+          npm run build
+          Pop-Location
+          Remove-Item -Recurse -Force server/internal/webui/dist/*
+          Copy-Item -Recurse -Force web/dist/* server/internal/webui/dist/
+
+      - name: Install Wails v2 CLI
+        run: go install github.com/wailsapp/wails/v2/cmd/wails@latest
+
+      - name: Build Wails Windows Desktop + NSIS Installer
+        shell: pwsh
+        working-directory: desktop
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          $ver = $tag.TrimStart('v')
+          wails build -s -skipbindings -nsis -ldflags "-s -w -X github.com/opencortex-dev/opencortex/server/internal/config.Version=$ver"
+          New-Item -ItemType Directory -Force -Path ../release-win | Out-Null
+          Copy-Item build/bin/OpenCortex.exe "../release-win/OpenCortex-$tag-windows-desktop-amd64.exe"
+          $installer = Get-ChildItem build/bin -Filter "*-installer.exe" | Select-Object -First 1
+          if ($installer) {
+            Copy-Item $installer.FullName "../release-win/OpenCortex-$tag-windows-setup-amd64.exe"
+          } else {
+            throw "NSIS installer not found in build/bin"
+          }
+
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-windows
+          path: release-win/*
+
+  build-desktop-macos:
+    name: macOS Desktop (Universal DMG)
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+          cache-dependency-path: desktop/go.sum
+
+      - name: Build frontend & sync embed
+        run: |
+          (cd web && if [ -f package-lock.json ]; then npm ci; else npm install; fi && npm run build)
+          rm -rf server/internal/webui/dist/*
+          cp -r web/dist/* server/internal/webui/dist/
+
+      - name: Install Wails v2 CLI
+        run: go install github.com/wailsapp/wails/v2/cmd/wails@latest
+
+      - name: Build Wails macOS Universal App & DMG
+        working-directory: desktop
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          VER="${TAG#v}"
+          wails build -s -skipbindings -platform darwin/universal -ldflags "-s -w -X github.com/opencortex-dev/opencortex/server/internal/config.Version=${VER}"
+          mkdir -p ../release-mac
+          hdiutil create -volname "OpenCortex" -srcfolder build/bin/OpenCortex.app -ov -format UDZO "../release-mac/OpenCortex-${TAG}-darwin-universal.dmg"
+
+      - name: Upload macOS artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-macos
+          path: release-mac/*
+
+  build-headless-server:
+    name: Headless Linux Server
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -21,51 +116,53 @@ jobs:
         with:
           node-version: "20"
 
-      - name: Build frontend
-        working-directory: web
-        run: |
-          if [ -f package-lock.json ]; then npm ci; else npm install; fi
-          npm run build
-
-      - name: Sync frontend into go:embed directory
-        run: |
-          rm -rf server/internal/webui/dist/*
-          cp -r web/dist/* server/internal/webui/dist/
-
       - name: Setup Go
         uses: actions/setup-go@v5
         with:
-          go-version: "1.22"
+          go-version: "1.26"
           cache-dependency-path: server/go.sum
 
-      - name: Cross-compile binaries
+      - name: Build frontend & sync embed
+        run: |
+          (cd web && if [ -f package-lock.json ]; then npm ci; else npm install; fi && npm run build)
+          rm -rf server/internal/webui/dist/*
+          cp -r web/dist/* server/internal/webui/dist/
+
+      - name: Cross-compile headless server binaries
         working-directory: server
         run: |
           TAG="${GITHUB_REF_NAME}"
-          mkdir -p ../release
-          targets=(
-            "windows amd64 .exe"
-            "darwin arm64 "
-            "darwin amd64 "
-            "linux amd64 "
-            "linux arm64 "
-          )
-          for entry in "${targets[@]}"; do
-            read -r GOOS GOARCH EXT <<< "$entry"
-            OUT="../release/opencortex-${TAG}-${GOOS}-${GOARCH}${EXT}"
-            echo "Building ${OUT}..."
-            CGO_ENABLED=0 GOOS="$GOOS" GOARCH="$GOARCH" go build -ldflags="-s -w" -o "$OUT" ./cmd/opencortex
-          done
+          VER="${TAG#v}"
+          mkdir -p ../release-linux
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-s -w -X github.com/opencortex-dev/opencortex/server/internal/config.Version=${VER}" -o "../release-linux/opencortex-${TAG}-linux-amd64" ./cmd/opencortex
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -ldflags="-s -w -X github.com/opencortex-dev/opencortex/server/internal/config.Version=${VER}" -o "../release-linux/opencortex-${TAG}-linux-arm64" ./cmd/opencortex
+
+      - name: Upload Linux server artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-linux
+          path: release-linux/*
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [build-desktop-windows, build-desktop-macos, build-headless-server]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-all
+          merge-multiple: true
 
       - name: Generate SHA256SUMS.txt
         run: |
-          cd release
-          sha256sum opencortex-* > SHA256SUMS.txt
+          cd release-all
+          sha256sum * > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
-      - name: Publish GitHub Release
+      - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="${GITHUB_REF_NAME}"
-          gh release create "$TAG" release/* --title "OpenCortex $TAG" --generate-notes
+          gh release create "$TAG" release-all/* --repo "$GITHUB_REPOSITORY" --title "OpenCortex $TAG" --generate-notes

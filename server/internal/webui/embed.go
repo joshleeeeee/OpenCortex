@@ -12,6 +12,11 @@ import (
 //go:embed all:dist
 var distFS embed.FS
 
+// DistFS returns the embedded frontend dist filesystem.
+func DistFS() (fs.FS, error) {
+	return fs.Sub(distFS, "dist")
+}
+
 // RegisterSPA serves the embedded frontend build and falls back to index.html for client-side routes.
 func RegisterSPA(r *gin.Engine) {
 	sub, err := fs.Sub(distFS, "dist")

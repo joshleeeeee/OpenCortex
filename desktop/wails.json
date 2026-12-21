@@ -1,0 +1,20 @@
+{
+  "$schema": "https://wails.io/schemas/config.v2.json",
+  "name": "OpenCortex",
+  "outputfilename": "OpenCortex",
+  "frontend:install": "npm --prefix ../web install",
+  "frontend:build": "npm --prefix ../web run build",
+  "wailsjsdir": "./frontend",
+  "author": {
+    "name": "OpenCortex",
+    "email": "joshlindx@outlook.com"
+  },
+  "info": {
+    "companyName": "OpenCortex",
+    "productName": "OpenCortex",
+    "productVersion": "0.2.0",
+    "copyright": "Copyright © 2026 OpenCortex",
+    "comments": "Local-first Markdown notes, Mind maps, and Calendar & TODO hub."
+  },
+  "nsisType": "multiple"
+}

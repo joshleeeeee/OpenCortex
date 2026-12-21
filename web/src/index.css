@@ -175,8 +175,10 @@ body,
 .oc-cm-code-line {
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 0.9em;
-  line-height: 1.55;
+  line-height: 1.55 !important;
   background-color: rgb(var(--oc-code));
+  padding-top: 0 !important;
+  padding-bottom: 0 !important;
   padding-left: 14px !important;
   padding-right: 14px !important;
   border-left: 1px solid rgb(var(--oc-border));
@@ -185,51 +187,108 @@ body,
 
 .oc-cm-code-fence-open {
   margin: 0;
-  padding-top: 8px !important;
+  line-height: 1 !important;
+  padding: 6px 12px !important;
+  background-color: rgb(var(--oc-elevated) / 0.55);
   border-top: 1px solid rgb(var(--oc-border));
-  border-top-left-radius: 8px;
-  border-top-right-radius: 8px;
+  border-bottom: 1px solid rgb(var(--oc-border) / 0.75);
+  border-top-left-radius: 10px;
+  border-top-right-radius: 10px;
+}
+
+.oc-cm-code-fence-open .cm-widgetBuffer,
+.oc-cm-code-fence-close .cm-widgetBuffer {
+  display: none !important;
+}
+
+.oc-cm-code-fence-open + .oc-cm-code-line {
+  padding-top: 10px !important;
 }
 
 .oc-cm-code-fence-close {
   margin: 0;
   padding-bottom: 8px !important;
   border-bottom: 1px solid rgb(var(--oc-border));
-  border-bottom-left-radius: 8px;
-  border-bottom-right-radius: 8px;
+  border-bottom-left-radius: 10px;
+  border-bottom-right-radius: 10px;
+}
+
+.oc-cm-code-fence-close:has(.oc-cm-code-fence-hidden) {
+  height: 8px;
+  line-height: 0 !important;
+  font-size: 0 !important;
+  padding-top: 0 !important;
+  padding-bottom: 0 !important;
 }
 
 .oc-cm-code-header {
-  display: flex;
+  display: inline-flex;
   align-items: center;
   justify-content: space-between;
   margin: 0;
-  padding: 0 0 2px 0;
+  padding: 0;
   width: 100%;
+  height: 22px;
+  line-height: 1;
+  vertical-align: middle;
+}
+
+.oc-cm-code-header-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.oc-cm-code-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.oc-cm-code-dot {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 9999px;
+}
+
+.oc-cm-dot-red {
+  background-color: #ff5f56;
+}
+
+.oc-cm-dot-yellow {
+  background-color: #ffbd2e;
+}
+
+.oc-cm-dot-green {
+  background-color: #27c93f;
 }
 
 .oc-cm-code-lang-pill {
-  display: inline-block;
+  display: inline-flex;
+  align-items: center;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 11px;
   line-height: 1;
   font-weight: 600;
+  letter-spacing: 0.02em;
   color: rgb(var(--oc-muted));
-  background-color: rgb(var(--oc-elevated));
-  padding: 3px 8px;
-  border-radius: 9999px;
+  background-color: transparent;
+  padding: 0;
   text-transform: lowercase;
 }
 
 .oc-cm-code-copy-btn {
+  display: inline-flex;
+  align-items: center;
   font-family: inherit;
   font-size: 11px;
   line-height: 1;
   font-weight: 500;
   color: rgb(var(--oc-muted));
-  background-color: transparent;
+  background-color: rgb(var(--oc-bg) / 0.55);
   border: 1px solid rgb(var(--oc-border));
-  border-radius: 6px;
+  border-radius: 5px;
   padding: 3px 8px;
   cursor: pointer;
   transition: color 0.15s ease, background-color 0.15s ease, border-color 0.15s ease;
@@ -238,18 +297,20 @@ body,
 .oc-cm-code-copy-btn:hover {
   color: rgb(var(--oc-text));
   background-color: rgb(var(--oc-elevated));
-  border-color: rgb(var(--oc-muted) / 0.45);
+  border-color: rgb(var(--oc-muted) / 0.5);
 }
 
 .oc-cm-code-copy-btn.is-copied {
   color: rgb(var(--oc-accent));
   border-color: rgb(var(--oc-accent) / 0.55);
-  background-color: rgb(var(--oc-accent) / 0.1);
+  background-color: rgb(var(--oc-accent) / 0.12);
 }
 
 .oc-cm-code-fence-hidden {
   display: inline-block;
-  height: 2px;
+  height: 0;
+  line-height: 0;
+  overflow: hidden;
 }
 
 .oc-cm-hr-wrap {
@@ -763,4 +824,67 @@ body,
 
 .oc-select-pop-up {
   animation: oc-select-pop-up 0.14s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+/* Live Preview KaTeX Math */
+.oc-cm-math-block {
+  display: block;
+  text-align: center;
+  padding: 0.75rem 1rem;
+  margin: 0.5rem 0;
+  border-radius: 0.65rem;
+  overflow-x: auto;
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+
+.oc-cm-math-block:hover {
+  background-color: rgb(var(--oc-elevated) / 0.5);
+}
+
+.oc-cm-math-inline {
+  display: inline-block;
+  padding: 0 2px;
+  border-radius: 4px;
+  cursor: pointer;
+  vertical-align: baseline;
+  transition: background-color 120ms ease;
+}
+
+.oc-cm-math-inline:hover {
+  background-color: rgb(var(--oc-elevated) / 0.65);
+}
+
+.oc-cm-math-source {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  color: rgb(var(--oc-accent));
+  background-color: rgb(var(--oc-accent) / 0.08);
+  border-radius: 4px;
+  padding: 0 2px;
+}
+
+/* Pure Reading / Preview Mode */
+.oc-cm-reading .cm-cursor,
+.oc-cm-reading .cm-dropCursor {
+  display: none !important;
+}
+
+.oc-cm-reading .cm-activeLine {
+  background-color: transparent !important;
+}
+
+.oc-cm-reading .oc-cm-media-edit-btn,
+.oc-cm-reading .oc-cm-table-edit-btn,
+.oc-cm-reading .oc-cm-mermaid-edit-btn {
+  display: none !important;
+}
+
+.oc-cm-reading .oc-cm-math-block,
+.oc-cm-reading .oc-cm-math-inline {
+  cursor: default;
+}
+
+.oc-cm-reading .oc-cm-math-block:hover,
+.oc-cm-reading .oc-cm-math-inline:hover {
+  background-color: transparent;
 }

@@ -58,6 +58,7 @@ import {
   UploadCloud,
 } from 'lucide-react';
 import { uploadAsset } from '../../services/notesApi';
+import { isDesktopApp, pickAndUploadMedia } from '../../services/desktop';
 import { ContextMenu, type ContextMenuEntry } from '../../components/ContextMenu';
 import { ResizeHandle } from '../../components/ResizeHandle';
 import { getMessages, type ResolvedLanguage, useI18n } from '../../i18n';
@@ -277,7 +278,7 @@ function buildEditorTheme(preset: ThemePreset, fontSize: EditorFontSize) {
     {
       '&': {
         height: '100%',
-        fontSize: `${fontSize}px`,
+        fontSize: `${fontSize / 16}rem`,
         backgroundColor: colors.bg,
         color: colors.text,
       },
@@ -334,7 +335,7 @@ function buildLayoutExtension(
         '.cm-scroller': {
           fontFamily:
             'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace',
-          fontSize: `${Math.max(13, fontSize - 1)}px`,
+          fontSize: `${Math.max(13, fontSize - 1) / 16}rem`,
           lineHeight: '1.65',
           overflow: 'auto',
           padding: '16px 0 96px 0',
@@ -346,7 +347,7 @@ function buildLayoutExtension(
         '.cm-gutters': {
           fontFamily:
             'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace',
-          fontSize: '12px',
+          fontSize: '0.75rem',
           paddingRight: '4px',
         },
         '.cm-lineNumbers .cm-gutterElement': {
@@ -376,7 +377,14 @@ function buildLayoutExtension(
         padding: '0 28px',
       },
     }),
-    createLivePreviewExtension({ onOpenImage, lang, presetId }),
+    ...(mode === 'reading'
+      ? [
+          EditorState.readOnly.of(true),
+          EditorView.editable.of(false),
+          EditorView.editorAttributes.of({ class: 'oc-cm-reading' }),
+        ]
+      : []),
+    createLivePreviewExtension({ onOpenImage, lang, presetId, readOnly: mode === 'reading' }),
   ];
 }
 
@@ -435,7 +443,13 @@ export function NoteEditor({
     x: number;
     y: number;
     hasSelection: boolean;
-    clickedImage?: { src: string; alt: string };
+    clickedImage?: {
+      src: string;
+      alt: string;
+      rawUrl: string;
+      from?: number;
+      to?: number;
+    };
   } | null>(null);
 
   const headings = useMemo(() => extractHeadings(docText), [docText]);
@@ -468,7 +482,9 @@ export function NoteEditor({
 
   const toggleEditorMode = () => {
     const cur = useAppStore.getState().editorMode;
-    setEditorMode(cur === 'live' ? 'source' : 'live');
+    const next: EditorMode =
+      cur === 'reading' ? 'live' : cur === 'live' ? 'source' : 'reading';
+    setEditorMode(next);
   };
 
   const flushSave = async (targetPath: string, nextContent: string) => {
@@ -534,6 +550,43 @@ export function NoteEditor({
     }
   };
 
+  const openMediaPicker = (kind: 'all' | 'image' | 'video') => {
+    if (isDesktopApp()) {
+      setUploading(true);
+      setUploadError(null);
+      void pickAndUploadMedia(kind)
+        .then((assets) => {
+          if (!assets || assets.length === 0) return;
+          const snippets = assets.map((res) =>
+            res.kind === 'video'
+              ? `<video src="${res.url}" controls></video>`
+              : `![${res.origName.replace(/[[\]]/g, '')}](${res.url})`
+          );
+          const view = viewRef.current;
+          if (view && snippets.length > 0) {
+            const insertText = `\n${snippets.join('\n')}\n`;
+            const { from, to } = view.state.selection.main;
+            view.dispatch({
+              changes: { from, to, insert: insertText },
+              selection: { anchor: from + insertText.length },
+            });
+            view.focus();
+          }
+        })
+        .catch((err) => {
+          setUploadError(err instanceof Error ? err.message : messages.editor.uploadFailed);
+        })
+        .finally(() => {
+          setUploading(false);
+        });
+      return;
+    }
+
+    if (kind === 'image') imageInputRef.current?.click();
+    else if (kind === 'video') videoInputRef.current?.click();
+    else fileInputRef.current?.click();
+  };
+
   const executeSlashCommand = (item: SlashCommandItem) => {
     const view = viewRef.current;
     const menu = slashMenuRef.current;
@@ -544,13 +597,13 @@ export function NoteEditor({
 
     if (item.action === 'upload-image') {
       view.dispatch({ changes: { from, to, insert: '' }, selection: { anchor: from } });
-      imageInputRef.current?.click();
+      openMediaPicker('image');
       return;
     }
 
     if (item.action === 'upload-video') {
       view.dispatch({ changes: { from, to, insert: '' }, selection: { anchor: from } });
-      videoInputRef.current?.click();
+      openMediaPicker('video');
       return;
     }
 
@@ -749,8 +802,25 @@ export function NoteEditor({
     closeSlashMenu();
 
     const targetEl = e.target as HTMLElement | null;
-    const imgEl = targetEl?.closest('.oc-cm-image') as HTMLImageElement | null;
-    const clickedImage = imgEl ? { src: imgEl.currentSrc || imgEl.src, alt: imgEl.alt || '' } : undefined;
+    const wrapEl = targetEl?.closest('.oc-cm-image-wrap') as HTMLElement | null;
+    const imgEl =
+      (targetEl?.closest('.oc-cm-image') as HTMLImageElement | null) ||
+      (wrapEl?.querySelector('.oc-cm-image') as HTMLImageElement | null);
+    const clickedImage = imgEl
+      ? (() => {
+          const fromRaw = wrapEl?.dataset.nodeFrom;
+          const toRaw = wrapEl?.dataset.nodeTo;
+          const from = fromRaw !== undefined ? Number(fromRaw) : NaN;
+          const to = toRaw !== undefined ? Number(toRaw) : NaN;
+          return {
+            src: imgEl.currentSrc || imgEl.src,
+            alt: imgEl.alt || '',
+            rawUrl: wrapEl?.dataset.rawUrl || imgEl.getAttribute('src') || imgEl.src,
+            from: Number.isFinite(from) ? from : undefined,
+            to: Number.isFinite(to) ? to : undefined,
+          };
+        })()
+      : undefined;
 
     const main = view.state.selection.main;
     const hitPos = view.posAtCoords({ x: e.clientX, y: e.clientY });
@@ -793,15 +863,101 @@ export function NoteEditor({
       );
     }
 
+    const copyImageToClipboard = async (src: string, markdown: string) => {
+      try {
+        if (navigator.clipboard?.write && typeof ClipboardItem !== 'undefined') {
+          const resp = await fetch(src);
+          const origBlob = await resp.blob();
+          // Convert to PNG via canvas for widest OS clipboard compatibility (WeChat, Word, Paint, etc.)
+          let pngBlob: Blob = origBlob;
+          if (origBlob.type !== 'image/png') {
+            pngBlob = await new Promise<Blob>((resolve, reject) => {
+              const url = URL.createObjectURL(origBlob);
+              const image = new Image();
+              image.crossOrigin = 'anonymous';
+              image.onload = () => {
+                const canvas = document.createElement('canvas');
+                canvas.width = image.naturalWidth || image.width;
+                canvas.height = image.naturalHeight || image.height;
+                const ctx = canvas.getContext('2d');
+                if (!ctx) {
+                  URL.revokeObjectURL(url);
+                  reject(new Error('no canvas context'));
+                  return;
+                }
+                ctx.drawImage(image, 0, 0);
+                URL.revokeObjectURL(url);
+                canvas.toBlob((b) => {
+                  if (b) resolve(b);
+                  else reject(new Error('toBlob failed'));
+                }, 'image/png');
+              };
+              image.onerror = () => {
+                URL.revokeObjectURL(url);
+                reject(new Error('image load failed'));
+              };
+              image.src = url;
+            });
+          }
+          await navigator.clipboard.write([
+            new ClipboardItem({
+              'image/png': pngBlob,
+              'text/plain': new Blob([markdown], { type: 'text/plain' }),
+            }),
+          ]);
+          return;
+        }
+      } catch {
+        // Fallback to copying Markdown text
+      }
+      await navigator.clipboard?.writeText(markdown).catch(() => undefined);
+    };
+
+    const getImageMarkdown = (img: NonNullable<typeof contextMenu.clickedImage>) => {
+      if (
+        view &&
+        img.from !== undefined &&
+        img.to !== undefined &&
+        img.from >= 0 &&
+        img.to <= view.state.doc.length &&
+        img.to > img.from
+      ) {
+        return view.state.sliceDoc(img.from, img.to);
+      }
+      return `![${img.alt}](${img.rawUrl})`;
+    };
+
     items.push(
       {
         id: 'cut',
         label: cm.cut,
         icon: Scissors,
         shortcut: 'Ctrl+X',
-        disabled: !hasSel,
+        disabled: !hasSel && !contextMenu.clickedImage,
         onSelect: () => {
           if (!view) return;
+          if (contextMenu.clickedImage) {
+            const img = contextMenu.clickedImage;
+            const md = getImageMarkdown(img);
+            void copyImageToClipboard(img.src, md);
+            if (
+              img.from !== undefined &&
+              img.to !== undefined &&
+              img.from >= 0 &&
+              img.to <= view.state.doc.length &&
+              img.to > img.from
+            ) {
+              let delFrom = img.from;
+              let delTo = img.to;
+              const line = view.state.doc.lineAt(delFrom);
+              if (line.from === delFrom && line.to === delTo && delTo < view.state.doc.length) {
+                delTo += 1;
+              }
+              view.dispatch({ changes: { from: delFrom, to: delTo, insert: '' }, selection: { anchor: delFrom } });
+            }
+            view.focus();
+            return;
+          }
           const { from, to } = view.state.selection.main;
           if (from >= to) return;
           const text = view.state.sliceDoc(from, to);
@@ -815,9 +971,16 @@ export function NoteEditor({
         label: cm.copy,
         icon: Copy,
         shortcut: 'Ctrl+C',
-        disabled: !hasSel,
+        disabled: !hasSel && !contextMenu.clickedImage,
         onSelect: () => {
           if (!view) return;
+          if (contextMenu.clickedImage) {
+            const img = contextMenu.clickedImage;
+            const md = getImageMarkdown(img);
+            void copyImageToClipboard(img.src, md);
+            view.focus();
+            return;
+          }
           const { from, to } = view.state.selection.main;
           if (from >= to) return;
           const text = view.state.sliceDoc(from, to);
@@ -971,13 +1134,13 @@ export function NoteEditor({
             id: 'ins-image',
             label: cm.uploadImage,
             icon: ImagePlus,
-            onSelect: () => imageInputRef.current?.click(),
+            onSelect: () => openMediaPicker('image'),
           },
           {
             id: 'ins-video',
             label: cm.uploadVideo,
             icon: Film,
-            onSelect: () => videoInputRef.current?.click(),
+            onSelect: () => openMediaPicker('video'),
           },
           { type: 'separator', id: 'sep-ins' },
           {
@@ -1025,8 +1188,13 @@ export function NoteEditor({
       },
       {
         id: 'toggle-mode',
-        label: editorMode === 'live' ? cm.switchToSource : cm.switchToLive,
-        icon: editorMode === 'live' ? Code2 : Eye,
+        label:
+          editorMode === 'reading'
+            ? cm.switchToLive
+            : editorMode === 'live'
+              ? cm.switchToSource
+              : cm.switchToReading,
+        icon: editorMode === 'reading' ? Eye : editorMode === 'live' ? Code2 : BookOpen,
         shortcut: 'Ctrl+Shift+M',
         onSelect: toggleEditorMode,
       },
@@ -1741,31 +1909,28 @@ export function NoteEditor({
             <Download className="h-4 w-4" />
           </button>
 
-          <button
-            type="button"
-            disabled={uploading}
-            onClick={() => fileInputRef.current?.click()}
-            className="flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs text-oc-text/85 hover:bg-oc-elevated hover:text-oc-text disabled:opacity-50"
-            title={messages.editor.uploadMediaTitle}
-          >
-            {uploading ? (
-              <Loader2 className="h-4 w-4 animate-spin text-oc-accent" />
-            ) : (
-              <ImagePlus className="h-4 w-4" />
-            )}
-            <span className="hidden sm:inline">
-              {uploading ? messages.editor.uploading : messages.editor.insertMedia}
-            </span>
-          </button>
-
           <div className="mx-0.5 h-4 w-px bg-oc-border" />
 
-          {/* Segmented Mode Switch: Live Preview | Source */}
+          {/* Segmented Mode Switch: Preview | Live Preview | Source */}
           <div
             className="flex items-center rounded-lg bg-oc-elevated p-0.5"
             role="group"
             aria-label={messages.editor.modeGroupAria}
           >
+            <button
+              type="button"
+              onClick={() => setEditorMode('reading')}
+              className={`flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium transition ${
+                editorMode === 'reading'
+                  ? 'bg-oc-bg text-oc-accent shadow-sm'
+                  : 'text-oc-muted hover:text-oc-text'
+              }`}
+              title={messages.editor.modeReadingTitle}
+              aria-pressed={editorMode === 'reading'}
+            >
+              <BookOpen className="h-3.5 w-3.5" />
+              <span>{messages.editor.modeReading}</span>
+            </button>
             <button
               type="button"
               onClick={() => setEditorMode('live')}
@@ -1800,6 +1965,8 @@ export function NoteEditor({
 
       {/* Compact Quick Formatting Bar */}
       <div className="flex shrink-0 items-center gap-0.5 overflow-x-auto border-b border-oc-border bg-oc-sidebar/65 px-3 py-1 text-oc-muted">
+        {editorMode !== 'reading' && (
+          <>
         <button
           type="button"
           onClick={() => prefixCurrentLine('## ')}
@@ -1876,6 +2043,24 @@ export function NoteEditor({
           <Table2 className="h-3.5 w-3.5" />
           <span className="hidden sm:inline">{messages.editor.toolbarTable}</span>
         </button>
+        <button
+          type="button"
+          disabled={uploading}
+          onClick={() => openMediaPicker('all')}
+          className="flex items-center gap-1 rounded px-2 py-1 text-xs hover:bg-oc-elevated hover:text-oc-text disabled:opacity-50"
+          title={messages.editor.uploadMediaTitle}
+        >
+          {uploading ? (
+            <Loader2 className="h-3.5 w-3.5 animate-spin text-oc-accent" />
+          ) : (
+            <ImagePlus className="h-3.5 w-3.5" />
+          )}
+          <span className="hidden sm:inline">
+            {uploading ? messages.editor.uploading : messages.editor.insertMedia}
+          </span>
+        </button>
+          </>
+        )}
 
         <div className="ml-auto flex shrink-0 items-center gap-1">
           <button
@@ -1969,9 +2154,11 @@ export function NoteEditor({
       <footer className="flex shrink-0 items-center justify-between border-t border-oc-border bg-oc-sidebar/75 px-4 py-1 text-[11px] text-oc-muted">
         <div className="flex items-center gap-3 tabular-nums">
           <span className="rounded bg-oc-elevated px-1.5 py-0.5 text-[10px] font-medium text-oc-text/85">
-            {editorMode === 'source'
-              ? messages.editor.footerModeSource
-              : messages.editor.footerModeLive}
+            {editorMode === 'reading'
+              ? messages.editor.footerModeReading
+              : editorMode === 'source'
+                ? messages.editor.footerModeSource
+                : messages.editor.footerModeLive}
           </span>
           <span>{fmt(messages.editor.footerWords, { count: stats.words })}</span>
           <span>{fmt(messages.editor.footerChars, { count: stats.chars })}</span>

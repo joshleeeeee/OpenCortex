@@ -19,7 +19,7 @@ export type AppTab = 'notes' | 'mindmap' | 'todo';
 export type ConnectionStatus = 'checking' | 'connected' | 'offline';
 export type ThemeMode = 'light' | 'dark' | 'system';
 export type ResolvedTheme = 'light' | 'dark';
-export type EditorMode = 'live' | 'source';
+export type EditorMode = 'reading' | 'live' | 'source';
 export type EditorFontSize = 14 | 15 | 16 | 17;
 export type EditorWidth = 'standard' | 'wide' | 'full';
 export type RightPanel = 'none' | 'outline' | 'cheatsheet';
@@ -48,6 +48,34 @@ const STORAGE_LAST_MINDMAP_PATH = 'opencortex.lastMindmapPath';
 const STORAGE_MM_CODE_THEME = 'opencortex.mindmapCodeTheme';
 const STORAGE_MM_CODE_TAB_SIZE = 'opencortex.mindmapCodeTabSize';
 const STORAGE_MM_CODE_LINE_NUMBERS = 'opencortex.mindmapCodeLineNumbers';
+const STORAGE_UI_ZOOM = 'opencortex.uiZoom';
+
+const UI_ZOOM_MIN = 0.8;
+const UI_ZOOM_MAX = 1.5;
+const UI_ZOOM_STEP = 0.1;
+
+function clampUiZoom(value: number): number {
+  const rounded = Math.round(value * 10) / 10;
+  return Math.min(UI_ZOOM_MAX, Math.max(UI_ZOOM_MIN, rounded));
+}
+
+function readUiZoom(): number {
+  const raw = readStorage(STORAGE_UI_ZOOM);
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n <= 0) return 1.0;
+  return clampUiZoom(n);
+}
+
+function applyUiZoomToDocument(zoom: number): void {
+  if (typeof document !== 'undefined') {
+    document.documentElement.style.fontSize = '';
+    document.documentElement.style.zoom = zoom === 1.0 ? '' : String(zoom);
+  }
+}
+
+export function getEffectiveUiZoom(): number {
+  return useAppStore.getState().uiZoom || 1.0;
+}
 
 function readCodeTabSize(): 2 | 4 | 8 {
   const n = Number(readStorage(STORAGE_MM_CODE_TAB_SIZE));
@@ -87,7 +115,7 @@ function readLanguageMode(): LanguageMode {
 
 function readThemeMode(): ThemeMode {
   const raw = readStorage(STORAGE_THEME);
-  return raw === 'light' || raw === 'dark' || raw === 'system' ? raw : 'system';
+  return raw === 'light' || raw === 'dark' || raw === 'system' ? raw : 'dark';
 }
 
 function readLightPreset(): LightPresetId {
@@ -97,11 +125,12 @@ function readLightPreset(): LightPresetId {
 
 function readDarkPreset(): DarkPresetId {
   const raw = readStorage(STORAGE_DARK_PRESET);
-  return DARK_PRESETS.some((p) => p.id === raw) ? (raw as DarkPresetId) : 'midnight-slate';
+  return DARK_PRESETS.some((p) => p.id === raw) ? (raw as DarkPresetId) : 'oled-black';
 }
 
 function readEditorMode(): EditorMode {
-  return readStorage(STORAGE_EDITOR_MODE) === 'source' ? 'source' : 'live';
+  const raw = readStorage(STORAGE_EDITOR_MODE);
+  return raw === 'reading' || raw === 'source' ? raw : 'live';
 }
 
 function readEditorFontSize(): EditorFontSize {
@@ -123,7 +152,7 @@ function readSidebarCollapsed(): boolean {
 function readRightPanel(): RightPanel {
   const raw = readStorage(STORAGE_RIGHT_PANEL);
   if (raw === 'outline' || raw === 'cheatsheet' || raw === 'none') return raw;
-  return 'none';
+  return 'outline';
 }
 
 function clamp(value: number, min: number, max: number): number {
@@ -157,11 +186,38 @@ const initialActivePresetId: ThemePresetId =
   initialResolved === 'dark' ? initialDarkPreset : initialLightPreset;
 
 applyPresetToDocument(getThemePreset(initialActivePresetId));
+const initialUiZoom = readUiZoom();
+applyUiZoomToDocument(initialUiZoom);
+
+function readAuthToken(): string {
+  const fromLocal = readStorage(STORAGE_AUTH_TOKEN);
+  if (fromLocal) return fromLocal;
+  try {
+    return sessionStorage.getItem(STORAGE_AUTH_TOKEN) ?? '';
+  } catch {
+    return '';
+  }
+}
+
+export interface SystemStatus {
+  initialized: boolean;
+  hasPassword: boolean;
+  hasStaticToken: boolean;
+  version: string;
+  vaultDir: string;
+  defaultVaultDir: string;
+  port: string;
+  closeToTray: boolean;
+  allowLan: boolean;
+  desktopMode: boolean;
+}
 
 interface AppState {
   activeTab: AppTab;
   serverUrl: string;
   authToken: string;
+  systemStatus: SystemStatus | null;
+  locked: boolean;
   connectionStatus: ConnectionStatus;
   language: LanguageMode;
   resolvedLanguage: ResolvedLanguage;
@@ -187,6 +243,11 @@ interface AppState {
   mindmapCodeTheme: string;
   mindmapCodeTabSize: 2 | 4 | 8;
   mindmapCodeLineNumbers: boolean;
+  uiZoom: number;
+  setUiZoom: (zoom: number) => void;
+  zoomInUi: () => void;
+  zoomOutUi: () => void;
+  resetUiZoom: () => void;
   setActiveTab: (tab: AppTab) => void;
   setLastNotePath: (path: string) => void;
   setLastMindmapPath: (path: string) => void;
@@ -195,6 +256,10 @@ interface AppState {
   setMindmapCodeLineNumbers: (show: boolean) => void;
   setServerUrl: (url: string) => void;
   setAuthToken: (token: string) => void;
+  setSessionToken: (token: string, remember: boolean) => void;
+  clearSessionToken: () => void;
+  setSystemStatus: (status: SystemStatus | null) => void;
+  setLocked: (locked: boolean) => void;
   setConnectionStatus: (status: ConnectionStatus) => void;
   setLanguage: (mode: LanguageMode) => void;
   toggleLanguage: () => void;
@@ -227,8 +292,26 @@ export const useAppStore = create<AppState>((set, get) => ({
   mindmapCodeTheme: readStorage(STORAGE_MM_CODE_THEME) || 'monokai',
   mindmapCodeTabSize: readCodeTabSize(),
   mindmapCodeLineNumbers: readStorage(STORAGE_MM_CODE_LINE_NUMBERS) !== 'false',
+  uiZoom: initialUiZoom,
+  setUiZoom: (zoom) => {
+    const next = clampUiZoom(zoom);
+    writeStorage(STORAGE_UI_ZOOM, next === 1.0 ? '' : String(next));
+    applyUiZoomToDocument(next);
+    set({ uiZoom: next });
+  },
+  zoomInUi: () => {
+    get().setUiZoom(get().uiZoom + UI_ZOOM_STEP);
+  },
+  zoomOutUi: () => {
+    get().setUiZoom(get().uiZoom - UI_ZOOM_STEP);
+  },
+  resetUiZoom: () => {
+    get().setUiZoom(1.0);
+  },
   serverUrl: readStorage(STORAGE_SERVER_URL),
-  authToken: readStorage(STORAGE_AUTH_TOKEN),
+  authToken: readAuthToken(),
+  systemStatus: null,
+  locked: false,
   connectionStatus: 'checking',
   language: initialLanguage,
   resolvedLanguage: initialResolvedLanguage,
@@ -285,8 +368,39 @@ export const useAppStore = create<AppState>((set, get) => ({
   setAuthToken: (authToken) => {
     const trimmed = authToken.trim();
     writeStorage(STORAGE_AUTH_TOKEN, trimmed);
+    try {
+      sessionStorage.removeItem(STORAGE_AUTH_TOKEN);
+    } catch {
+      // ignore
+    }
     set({ authToken: trimmed });
   },
+  setSessionToken: (token, remember) => {
+    const trimmed = token.trim();
+    try {
+      if (remember) {
+        localStorage.setItem(STORAGE_AUTH_TOKEN, trimmed);
+        sessionStorage.removeItem(STORAGE_AUTH_TOKEN);
+      } else {
+        sessionStorage.setItem(STORAGE_AUTH_TOKEN, trimmed);
+        localStorage.removeItem(STORAGE_AUTH_TOKEN);
+      }
+    } catch {
+      // ignore storage errors
+    }
+    set({ authToken: trimmed, locked: false });
+  },
+  clearSessionToken: () => {
+    try {
+      localStorage.removeItem(STORAGE_AUTH_TOKEN);
+      sessionStorage.removeItem(STORAGE_AUTH_TOKEN);
+    } catch {
+      // ignore
+    }
+    set({ authToken: '' });
+  },
+  setSystemStatus: (systemStatus) => set({ systemStatus }),
+  setLocked: (locked) => set({ locked }),
   setConnectionStatus: (connectionStatus) => set({ connectionStatus }),
   setLanguage: (mode) => {
     writeStorage(STORAGE_LANGUAGE, mode);

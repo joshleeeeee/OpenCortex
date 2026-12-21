@@ -11,6 +11,8 @@ import {
   EditorView,
   WidgetType,
 } from '@codemirror/view';
+import katex from 'katex';
+import 'katex/dist/katex.min.css';
 import { formatMessage, getMessages, type ResolvedLanguage } from '../../i18n';
 import { resolveAssetUrl } from '../../services/api';
 import { getThemePreset, type ThemePresetId } from '../../themes/presets';
@@ -24,6 +26,7 @@ export interface LivePreviewOptions {
   onOpenImage: (resolvedUrl: string, alt: string) => void;
   lang: ResolvedLanguage;
   presetId: ThemePresetId;
+  readOnly?: boolean;
 }
 
 const VIDEO_EXT_RE = /\.(mp4|m4v|webm|mov|mkv|ogv|ogg)(\?.*)?$/i;
@@ -239,13 +242,28 @@ class CodeFenceBadgeWidget extends WidgetType {
     }
 
     const lp = getMessages(this.uiLang).livePreview;
-    const header = document.createElement('div');
+    const header = document.createElement('span');
     header.className = 'oc-cm-code-header';
+
+    const leftGroup = document.createElement('span');
+    leftGroup.className = 'oc-cm-code-header-left';
+
+    const dots = document.createElement('span');
+    dots.className = 'oc-cm-code-dots';
+    dots.setAttribute('aria-hidden', 'true');
+    for (const cls of ['oc-cm-dot-red', 'oc-cm-dot-yellow', 'oc-cm-dot-green']) {
+      const dot = document.createElement('span');
+      dot.className = `oc-cm-code-dot ${cls}`;
+      dots.appendChild(dot);
+    }
+    leftGroup.appendChild(dots);
 
     const pill = document.createElement('span');
     pill.className = 'oc-cm-code-lang-pill';
     pill.textContent = this.lang || 'code';
-    header.appendChild(pill);
+    leftGroup.appendChild(pill);
+
+    header.appendChild(leftGroup);
 
     const copyBtn = document.createElement('button');
     copyBtn.type = 'button';
@@ -315,6 +333,147 @@ class CodeFenceBadgeWidget extends WidgetType {
     const target = event.target as HTMLElement | null;
     return Boolean(target && target.closest('.oc-cm-code-copy-btn'));
   }
+}
+
+class MathBlockWidget extends WidgetType {
+  constructor(
+    private readonly latex: string,
+    private readonly nodeFrom: number,
+    private readonly readOnly = false
+  ) {
+    super();
+  }
+  eq(other: MathBlockWidget): boolean {
+    return (
+      this.latex === other.latex &&
+      this.nodeFrom === other.nodeFrom &&
+      this.readOnly === other.readOnly
+    );
+  }
+  toDOM(view: EditorView): HTMLElement {
+    const el = document.createElement('div');
+    el.className = 'oc-cm-math-block';
+    try {
+      el.innerHTML = katex.renderToString(this.latex, {
+        displayMode: true,
+        throwOnError: false,
+        strict: 'ignore',
+      });
+    } catch {
+      el.textContent = this.latex;
+    }
+    if (!this.readOnly) {
+      el.addEventListener('mousedown', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        view.dispatch({ selection: { anchor: this.nodeFrom } });
+        view.focus();
+      });
+    }
+    return el;
+  }
+  ignoreEvent(): boolean {
+    return true;
+  }
+}
+
+class InlineMathWidget extends WidgetType {
+  constructor(
+    private readonly latex: string,
+    private readonly nodeFrom: number,
+    private readonly readOnly = false
+  ) {
+    super();
+  }
+  eq(other: InlineMathWidget): boolean {
+    return (
+      this.latex === other.latex &&
+      this.nodeFrom === other.nodeFrom &&
+      this.readOnly === other.readOnly
+    );
+  }
+  toDOM(view: EditorView): HTMLElement {
+    const el = document.createElement('span');
+    el.className = 'oc-cm-math-inline';
+    try {
+      el.innerHTML = katex.renderToString(this.latex, {
+        displayMode: false,
+        throwOnError: false,
+        strict: 'ignore',
+      });
+    } catch {
+      el.textContent = `$${this.latex}$`;
+    }
+    if (!this.readOnly) {
+      el.addEventListener('mousedown', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        view.dispatch({ selection: { anchor: this.nodeFrom + 1 } });
+        view.focus();
+      });
+    }
+    return el;
+  }
+  ignoreEvent(): boolean {
+    return true;
+  }
+}
+
+function findInlineMathMatches(text: string): Array<{ start: number; end: number; latex: string }> {
+  const results: Array<{ start: number; end: number; latex: string }> = [];
+  let i = 0;
+  const n = text.length;
+  while (i < n) {
+    if (text[i] === '\\') {
+      i += 2;
+      continue;
+    }
+    if (text[i] !== '$') {
+      i++;
+      continue;
+    }
+    // Skip $$ block delimiter
+    if (i + 1 < n && text[i + 1] === '$') {
+      i += 2;
+      continue;
+    }
+    // Opening $ must not be followed by whitespace
+    if (i + 1 >= n || /\s/.test(text[i + 1])) {
+      i++;
+      continue;
+    }
+    let j = i + 1;
+    let found = -1;
+    while (j < n) {
+      if (text[j] === '\\') {
+        j += 2;
+        continue;
+      }
+      if (text[j] === '$') {
+        // Ignore $$ inside inline scan
+        if (j + 1 < n && text[j + 1] === '$') {
+          j += 2;
+          continue;
+        }
+        // Closing $ must not be preceded by whitespace and not followed by digit
+        const prev = text[j - 1];
+        const next = j + 1 < n ? text[j + 1] : '';
+        if (!/\s/.test(prev) && !(next && /\d/.test(next))) {
+          found = j;
+          break;
+        }
+      }
+      j++;
+    }
+    if (found > i + 1) {
+      const latex = text.slice(i + 1, found);
+      results.push({ start: i, end: found + 1, latex });
+      i = found + 1;
+    } else {
+      i++;
+    }
+  }
+  return results;
 }
 
 class MermaidWidget extends WidgetType {
@@ -565,6 +724,7 @@ class ImageWidget extends WidgetType {
     private readonly rawUrl: string,
     private readonly alt: string,
     private readonly nodeFrom: number,
+    private readonly nodeTo: number,
     private readonly onOpenImage: (url: string, alt: string) => void,
     private readonly uiLang: ResolvedLanguage
   ) {
@@ -575,6 +735,7 @@ class ImageWidget extends WidgetType {
       this.rawUrl === other.rawUrl &&
       this.alt === other.alt &&
       this.nodeFrom === other.nodeFrom &&
+      this.nodeTo === other.nodeTo &&
       this.uiLang === other.uiLang
     );
   }
@@ -582,6 +743,9 @@ class ImageWidget extends WidgetType {
     const lp = getMessages(this.uiLang).livePreview;
     const wrapper = document.createElement('span');
     wrapper.className = 'oc-cm-image-wrap';
+    wrapper.dataset.nodeFrom = String(this.nodeFrom);
+    wrapper.dataset.nodeTo = String(this.nodeTo);
+    wrapper.dataset.rawUrl = this.rawUrl;
 
     const editBtn = document.createElement('button');
     editBtn.type = 'button';
@@ -775,6 +939,8 @@ function buildLivePreviewDecorations(
 ): DecorationSet {
   const items: DecoItem[] = [];
   const doc = state.doc;
+  const isActive = (from: number, to: number) =>
+    !options.readOnly && selectionTouches(state, from, to);
 
   let inCodeBlock = false;
   let lineNum = 1;
@@ -802,7 +968,7 @@ function buildLivePreviewDecorations(
         if (endLineNum > lineNum) {
           const blockFrom = line.from;
           const blockTo = doc.line(endLineNum).to;
-          if (!selectionTouches(state, blockFrom, blockTo)) {
+          if (!isActive(blockFrom, blockTo)) {
             const innerLines: string[] = [];
             for (let ln = lineNum + 1; ln < endLineNum; ln++) {
               innerLines.push(doc.line(ln).text);
@@ -827,7 +993,7 @@ function buildLivePreviewDecorations(
         }
       }
 
-      const lineActive = selectionTouches(state, line.from, line.to);
+      const lineActive = isActive(line.from, line.to);
 
       items.push({
         from: line.from,
@@ -866,6 +1032,76 @@ function buildLivePreviewDecorations(
       continue;
     }
 
+    // Block LaTeX math: $$ ... $$ (single-line or multi-line)
+    if (trimmed.startsWith('$$')) {
+      // Single-line: $$ expr $$
+      if (trimmed.endsWith('$$') && trimmed.length > 4) {
+        const inner = trimmed.slice(2, -2).trim();
+        if (inner && !isActive(line.from, line.to)) {
+          items.push({
+            from: line.from,
+            to: line.to,
+            deco: Decoration.replace({
+              widget: new MathBlockWidget(inner, line.from, options.readOnly),
+              block: true,
+            }),
+          });
+          lineNum++;
+          continue;
+        }
+      } else {
+        // Multi-line block math
+        let endLineNum = -1;
+        for (let ln = lineNum + 1; ln <= doc.lines; ln++) {
+          if (doc.line(ln).text.trim().endsWith('$$')) {
+            endLineNum = ln;
+            break;
+          }
+        }
+        if (endLineNum > lineNum) {
+          const blockFrom = line.from;
+          const blockTo = doc.line(endLineNum).to;
+          if (!isActive(blockFrom, blockTo)) {
+            const innerParts: string[] = [];
+            const firstRest = trimmed.slice(2).trim();
+            if (firstRest) innerParts.push(firstRest);
+            for (let ln = lineNum + 1; ln < endLineNum; ln++) {
+              innerParts.push(doc.line(ln).text);
+            }
+            const lastTrimmed = doc.line(endLineNum).text.trim();
+            const lastHead = lastTrimmed.slice(0, -2).trim();
+            if (lastHead) innerParts.push(lastHead);
+            const inner = innerParts.join('\n').trim();
+            if (inner) {
+              items.push({
+                from: blockFrom,
+                to: blockTo,
+                deco: Decoration.replace({
+                  widget: new MathBlockWidget(inner, blockFrom, options.readOnly),
+                  block: true,
+                }),
+              });
+              lineNum = endLineNum + 1;
+              continue;
+            }
+          } else {
+            // Cursor is inside the math block — keep raw source highlighted gently
+            for (let ln = lineNum; ln <= endLineNum; ln++) {
+              const l = doc.line(ln);
+              items.push({
+                from: l.from,
+                to: l.from,
+                deco: Decoration.line({ class: 'oc-cm-code-line' }),
+                isLine: true,
+              });
+            }
+            lineNum = endLineNum + 1;
+            continue;
+          }
+        }
+      }
+    }
+
     // GFM Tables (contiguous block: header + separator + 0+ body rows)
     if (text.includes('|') && lineNum + 1 <= doc.lines) {
       const sepLine = doc.line(lineNum + 1);
@@ -884,7 +1120,7 @@ function buildLivePreviewDecorations(
         }
         const tableFrom = line.from;
         const tableTo = doc.line(endLineNum).to;
-        if (!selectionTouches(state, tableFrom, tableTo)) {
+        if (!isActive(tableFrom, tableTo)) {
           const raw = doc.sliceString(tableFrom, tableTo);
           items.push({
             from: tableFrom,
@@ -900,7 +1136,7 @@ function buildLivePreviewDecorations(
       }
     }
 
-    const lineActive = selectionTouches(state, line.from, line.to);
+    const lineActive = isActive(line.from, line.to);
 
     // Horizontal rule
     if (/^\s*([-*_]){3,}\s*$/.test(text)) {
@@ -920,7 +1156,7 @@ function buildLivePreviewDecorations(
     if (videoTagMatch && videoTagMatch.index !== undefined) {
       const start = line.from + videoTagMatch.index;
       const end = start + videoTagMatch[0].length;
-      if (!selectionTouches(state, start, end)) {
+      if (!isActive(start, end)) {
         items.push({
           from: start,
           to: end,
@@ -975,7 +1211,7 @@ function buildLivePreviewDecorations(
     if (taskMatch) {
       const boxPos = line.from + taskMatch[1].length;
       const checked = taskMatch[2].toLowerCase() === '[x]';
-      if (!selectionTouches(state, boxPos, boxPos + 3)) {
+      if (!isActive(boxPos, boxPos + 3)) {
         items.push({
           from: boxPos,
           to: boxPos + 3,
@@ -995,7 +1231,7 @@ function buildLivePreviewDecorations(
       // Also hide the preceding "- " marker when not editing it
       const markerStart = line.from + (taskMatch[1].length - taskMatch[1].trimStart().length);
       const markerEnd = boxPos;
-      if (!selectionTouches(state, markerStart, markerEnd)) {
+      if (!isActive(markerStart, markerEnd)) {
         items.push({
           from: markerStart,
           to: markerEnd,
@@ -1008,7 +1244,7 @@ function buildLivePreviewDecorations(
       if (bulletMatch) {
         const markerFrom = line.from + bulletMatch[1].length;
         const markerTo = markerFrom + bulletMatch[2].length;
-        if (!selectionTouches(state, markerFrom, markerTo + bulletMatch[3].length)) {
+        if (!isActive(markerFrom, markerTo + bulletMatch[3].length)) {
           items.push({
             from: markerFrom,
             to: markerTo,
@@ -1031,7 +1267,7 @@ function buildLivePreviewDecorations(
       const end = start + m.length;
       const alt = m.group1 ?? '';
       const url = (m.group2 ?? '').trim();
-      if (!selectionTouches(state, start, end)) {
+      if (!isActive(start, end)) {
         claim(start, end);
         if (VIDEO_EXT_RE.test(url)) {
           items.push({
@@ -1044,7 +1280,7 @@ function buildLivePreviewDecorations(
             from: start,
             to: end,
             deco: Decoration.replace({
-              widget: new ImageWidget(url, alt, start, options.onOpenImage, options.lang),
+              widget: new ImageWidget(url, alt, start, end, options.onOpenImage, options.lang),
             }),
           });
         }
@@ -1062,9 +1298,32 @@ function buildLivePreviewDecorations(
         to: end - 1,
         deco: Decoration.mark({ class: 'oc-cm-inline-code' }),
       });
-      if (!selectionTouches(state, start, end)) {
+      if (!isActive(start, end)) {
         items.push({ from: start, to: start + 1, deco: Decoration.replace({}) });
         items.push({ from: end - 1, to: end, deco: Decoration.replace({}) });
+      }
+    }
+
+    // 2b. Inline LaTeX math: $expr$
+    for (const mm of findInlineMathMatches(text)) {
+      const start = line.from + mm.start;
+      const end = line.from + mm.end;
+      if (isClaimed(start, end)) continue;
+      claim(start, end);
+      if (!isActive(start, end)) {
+        items.push({
+          from: start,
+          to: end,
+          deco: Decoration.replace({
+            widget: new InlineMathWidget(mm.latex, start, options.readOnly),
+          }),
+        });
+      } else {
+        items.push({
+          from: start,
+          to: end,
+          deco: Decoration.mark({ class: 'oc-cm-math-source' }),
+        });
       }
     }
 
@@ -1073,7 +1332,7 @@ function buildLivePreviewDecorations(
       const start = line.from + m.offset;
       const end = start + m.length;
       if (isClaimed(start, end)) continue;
-      if (!selectionTouches(state, start, end)) {
+      if (!isActive(start, end)) {
         claim(start, end);
         items.push({
           from: start,
@@ -1095,7 +1354,7 @@ function buildLivePreviewDecorations(
         to: end - 2,
         deco: Decoration.mark({ class: 'oc-cm-bold' }),
       });
-      if (!selectionTouches(state, start, end)) {
+      if (!isActive(start, end)) {
         items.push({ from: start, to: start + 2, deco: Decoration.replace({}) });
         items.push({ from: end - 2, to: end, deco: Decoration.replace({}) });
       }
@@ -1111,7 +1370,7 @@ function buildLivePreviewDecorations(
         to: end - 2,
         deco: Decoration.mark({ class: 'oc-cm-strike' }),
       });
-      if (!selectionTouches(state, start, end)) {
+      if (!isActive(start, end)) {
         items.push({ from: start, to: start + 2, deco: Decoration.replace({}) });
         items.push({ from: end - 2, to: end, deco: Decoration.replace({}) });
       }
@@ -1127,7 +1386,7 @@ function buildLivePreviewDecorations(
         to: end - 1,
         deco: Decoration.mark({ class: 'oc-cm-italic' }),
       });
-      if (!selectionTouches(state, start, end)) {
+      if (!isActive(start, end)) {
         items.push({ from: start, to: start + 1, deco: Decoration.replace({}) });
         items.push({ from: end - 1, to: end, deco: Decoration.replace({}) });
       }

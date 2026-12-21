@@ -25,16 +25,32 @@ func CORSMiddleware() gin.HandlerFunc {
 }
 
 // BearerAuthMiddleware enforces Bearer token authentication on protected API routes
-// when a non-empty token is configured.
+// when a static token is configured.
 func BearerAuthMiddleware(token string) gin.HandlerFunc {
+	return DynamicAuthMiddleware(
+		func() bool { return token != "" },
+		func(provided string) bool {
+			return subtle.ConstantTimeCompare([]byte(provided), []byte(token)) == 1
+		},
+	)
+}
+
+// DynamicAuthMiddleware enforces authentication using runtime callbacks so password changes
+// and session secret rotations take effect immediately without restarting the server.
+func DynamicAuthMiddleware(isAuthEnabled func() bool, validate func(token string) bool) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if token == "" {
+		// Always allow public bootstrap/auth endpoints.
+		path := c.Request.URL.Path
+		method := c.Request.Method
+		if path == "/api/health" ||
+			path == "/api/system/status" ||
+			(path == "/api/system/setup" && method == http.MethodPost) ||
+			(path == "/api/auth/login" && method == http.MethodPost) {
 			c.Next()
 			return
 		}
 
-		// Always allow unauthenticated health checks for readiness probes.
-		if c.Request.URL.Path == "/api/health" {
+		if !isAuthEnabled() {
 			c.Next()
 			return
 		}
@@ -43,18 +59,19 @@ func BearerAuthMiddleware(token string) gin.HandlerFunc {
 		authHeader := c.GetHeader("Authorization")
 		if strings.HasPrefix(authHeader, "Bearer ") {
 			provided = strings.TrimPrefix(authHeader, "Bearer ")
-		} else if c.Request.Method == http.MethodGet && strings.HasPrefix(c.Request.URL.Path, "/api/assets/") {
-			// Allow ?token= specifically for GET /api/assets/ so <img> and <video> tags can authenticate.
+		} else if method == http.MethodGet &&
+			(strings.HasPrefix(path, "/api/assets/") || path == "/api/mindmaps/export-xmind") {
+			// Allow ?token= specifically for media tags and browser downloads.
 			provided = c.Query("token")
 		}
 
 		if provided == "" {
-			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "missing bearer token"})
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "authentication required"})
 			return
 		}
 
-		if subtle.ConstantTimeCompare([]byte(provided), []byte(token)) != 1 {
-			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "invalid bearer token"})
+		if !validate(provided) {
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "invalid or expired token"})
 			return
 		}
 		c.Next()

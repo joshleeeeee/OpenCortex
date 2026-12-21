@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, ChevronDown } from 'lucide-react';
+import { getEffectiveUiZoom } from '../stores/useAppStore';
 
 export interface SelectOption<T extends string = string> {
   value: T;
@@ -59,20 +60,26 @@ export function Select<T extends string = string>({
   const updatePosition = useCallback(() => {
     const el = triggerRef.current;
     if (!el) return;
+    const z = getEffectiveUiZoom();
     const rect = el.getBoundingClientRect();
+    const vh = window.innerHeight / z;
+    const left = rect.left / z;
+    const width = rect.width / z;
+    const topEdge = rect.top / z;
+    const bottomEdge = rect.bottom / z;
     const gap = 6;
     const viewportPad = 10;
-    const spaceBelow = window.innerHeight - rect.bottom - gap - viewportPad;
-    const spaceAbove = rect.top - gap - viewportPad;
+    const spaceBelow = vh - bottomEdge - gap - viewportPad;
+    const spaceAbove = topEdge - gap - viewportPad;
     const estimatedHeight = Math.min(options.length * 34 + 12, 260);
     const openUp = spaceBelow < Math.min(estimatedHeight, 180) && spaceAbove > spaceBelow;
     const maxHeight = Math.max(120, Math.min(260, openUp ? spaceAbove : spaceBelow));
 
     setCoords({
-      left: rect.left,
-      width: rect.width,
-      top: openUp ? undefined : rect.bottom + gap,
-      bottom: openUp ? window.innerHeight - rect.top + gap : undefined,
+      left,
+      width,
+      top: openUp ? undefined : bottomEdge + gap,
+      bottom: openUp ? vh - topEdge + gap : undefined,
       openUp,
       maxHeight,
     });

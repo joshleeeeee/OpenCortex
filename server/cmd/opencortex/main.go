@@ -7,50 +7,41 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"syscall"
 	"time"
 
 	"github.com/opencortex-dev/opencortex/server/internal/api"
 	"github.com/opencortex-dev/opencortex/server/internal/config"
-	"github.com/opencortex-dev/opencortex/server/internal/module/mindmap"
-	"github.com/opencortex-dev/opencortex/server/internal/module/notes"
-	"github.com/opencortex-dev/opencortex/server/internal/storage"
 )
 
 func main() {
 	cfg := config.Load()
 
-	if err := storage.InitVaultDirs(cfg.VaultDir); err != nil {
-		log.Fatalf("failed to initialize vault directories: %v", err)
-	}
-	if err := notes.EnsureWelcomeNote(cfg.VaultDir); err != nil {
-		log.Printf("warning: failed to ensure welcome note: %v", err)
-	}
-	if err := mindmap.EnsureWelcomeMindMap(cfg.VaultDir); err != nil {
-		log.Printf("warning: failed to ensure welcome mindmap: %v", err)
-	}
-
-	dbPath := filepath.Join(cfg.VaultDir, "data", "vault.db")
-	db, err := storage.OpenSQLite(dbPath)
+	rt, err := api.NewAppRuntime(cfg)
 	if err != nil {
-		log.Fatalf("failed to open sqlite database: %v", err)
+		log.Fatalf("failed to initialize runtime: %v", err)
 	}
 	defer func() {
-		if err := db.Close(); err != nil {
-			log.Printf("error closing database: %v", err)
+		if err := rt.Close(); err != nil {
+			log.Printf("error closing runtime: %v", err)
 		}
 	}()
 
-	router := api.NewRouter(cfg, db)
+	router := api.NewRouterWithRuntime(rt)
+	status := rt.Status()
+	port := status.Port
+	if port == "" {
+		port = cfg.Port
+	}
+
 	srv := &http.Server{
-		Addr:              ":" + cfg.Port,
+		Addr:              ":" + port,
 		Handler:           router,
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
 	go func() {
-		log.Printf("OpenCortex server listening on http://localhost:%s (vault=%s)", cfg.Port, cfg.VaultDir)
+		log.Printf("OpenCortex v%s listening on http://localhost:%s (initialized=%v, vault=%s)", config.Version, port, status.Initialized, status.VaultDir)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Fatalf("server error: %v", err)
 		}

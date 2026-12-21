@@ -14,30 +14,38 @@ import (
 
 const welcomeNoteContent = `# 欢迎使用 OpenCortex
 
-这是你的本地优先（Local-First）Markdown 笔记工作区。所有笔记均以标准纯文本 ` + "`.md`" + ` 文件保存在本地 ` + "`vault/notes/`" + ` 目录中，永不锁死。
+> **数据完全属于你** — 笔记、思维导图、无损原图、视频与日程全部存储在本地 ` + "`vault/`" + ` 目录中，支持离线使用与任意编辑器直读。
 
-## 核心功能
+**OpenCortex** 是一款面向个人的本地优先（Local-First）效率工作台，在一个轻量桌面客户端中集成 **Markdown 笔记**、**思维导图** 与 **日程 TODO** 三大模块。
 
-- [x] 多级文件夹目录树（新建 / 重命名 / 移动 / 删除）
-- [x] 类 Obsidian 实时预览编辑（光标移入显示源码，移出即时渲染）
-- [x] SQLite FTS5 全文检索（支持中文与英文关键词高亮直达行）
-- [ ] 粘贴剪贴板图片或拖入本地视频，无损保存并流畅拖动播放
+## 核心模块一览
 
-## 快速体验
+- [x] **Markdown 笔记**：类 Obsidian 实时预览、目录大纲、SQLite FTS5 全文搜索、Mermaid 与 KaTeX
+- [x] **思维导图**：自研画布引擎、` + "`.xmind`" + ` 双向导入导出、画布主题、节点代码块与公式编辑
+- [x] **日程与 TODO**：清单与收集箱、子任务、重复规则（RRULE）、macOS 风格日/周/月视图
+- [ ] **试试交互**：点击此复选框，或尝试粘贴截图 / 插入媒体体验**无损保存**与 100% 原画灯箱
 
-1. 按 ` + "`Ctrl+K`" + `（macOS ` + "`Cmd+K`" + `）聚焦搜索框，尝试搜索 **OpenCortex** 或 **无损保存**。
-2. 点击本页上方的任务复选框，可直接切换完成状态。
-3. 直接粘贴一张截图，或点击工具栏的媒体按钮上传图片/视频；点击预览图即可打开 **100% 原画无损灯箱**。
+## 富文本与数学公式（KaTeX）
 
-## 常用快捷键
+实时预览支持 **粗体**、*斜体*、~~删除线~~ 与 ` + "`行内代码`" + `，光标移入即可编辑源码，移出即时渲染。
 
-| 快捷键 | 功能说明 | 适用场景 |
-| :--- | :---: | ---: |
-| ` + "`Ctrl+K`" + ` | 聚焦全文搜索 | 快速跳转 |
-| ` + "`Ctrl+S`" + ` | 立即保存当前笔记 | 防抖 500ms |
-| ` + "`Tab`" + ` | 缩进列表或代码 | 编辑体验 |
+- 行内公式示例：质能方程 $E = mc^2$，欧拉恒等式 $e^{i\pi} + 1 = 0$。
+- 块级公式示例（点击任意公式即可编辑 LaTeX 源码）：
 
-> 数据完全属于你：笔记、无损原图和视频都保存在你的 PC 本地硬盘中。
+$$
+\int_{-\infty}^{+\infty} e^{-x^2}\,dx = \sqrt{\pi}
+$$
+
+## 架构流程图（Mermaid）
+
+` + "```mermaid\n" + `flowchart LR
+    UI["OpenCortex 客户端"] --> Notes["notes/*.md"]
+    UI --> Maps["mindmaps/*.mm.json"]
+    UI --> Assets["assets/ (SHA-256 去重)"]
+    UI --> DB["data/vault.db (SQLite)"]
+` + "```\n" + `
+
+## 代码高亮
 
 ` + "```go\n" + `package main
 
@@ -46,7 +54,23 @@ import "fmt"
 func main() {
 	fmt.Println("Hello, OpenCortex!")
 }
-` + "```\n"
+` + "```\n" + `
+
+## 常用快捷键
+
+| 快捷键 | 功能说明 | 备注 |
+| :--- | :---: | ---: |
+| ` + "`Ctrl + K`" + ` | 全局全文搜索 | 支持中英文高亮 |
+| ` + "`/`" + ` | 斜杠快捷插入菜单 | 标题 / 表格 / 媒体 |
+| ` + "`Ctrl + B / I / E`" + ` | 加粗 / 斜体 / 行内代码 | 编辑增强 |
+| ` + "`Ctrl + Shift + M`" + ` | 切换实时预览 / 源码模式 | 双模式写作 |
+| ` + "`Ctrl + S`" + ` | 立即保存当前笔记 | 默认自动防抖保存 |
+| ` + "`Ctrl + +/-/0`" + ` | 调整界面整体缩放 | 类 VS Code 体验 |
+
+---
+
+*提示：按下 ` + "`Ctrl + K`" + ` 搜索 **OpenCortex** 或 **无损保存**，或打开右侧「语法速查」探索更多 Markdown 用法。*
+`
 
 // EnsureWelcomeNote creates a Welcome.md starter note only if vault/notes/ is completely empty.
 func EnsureWelcomeNote(vaultDir string) error {

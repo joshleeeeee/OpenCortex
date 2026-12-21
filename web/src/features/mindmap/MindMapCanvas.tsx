@@ -1120,24 +1120,9 @@ export const MindMapCanvas = forwardRef<MindMapCanvasHandle, MindMapCanvasProps>
           handleToggleCollapse(primarySelectedId);
           return;
         }
-        if (e.key === '0') {
-          e.preventDefault();
-          fitToScreen();
-          return;
-        }
         if (e.key === '1') {
           e.preventDefault();
           resetZoom100();
-          return;
-        }
-        if (e.key === '=' || e.key === '+') {
-          e.preventDefault();
-          zoomBy(1.2);
-          return;
-        }
-        if (e.key === '-') {
-          e.preventDefault();
-          zoomBy(1 / 1.2);
           return;
         }
         return;
