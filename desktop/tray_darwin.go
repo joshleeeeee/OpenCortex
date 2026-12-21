@@ -1,0 +1,7 @@
+//go:build darwin
+
+package main
+
+func (a *App) startTray() {}
+
+func (a *App) stopTray() {}
