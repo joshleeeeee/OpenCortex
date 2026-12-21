@@ -137,6 +137,36 @@ func (a *App) PickAndUploadMedia(kind string) ([]*opencortex.UploadedAsset, erro
 	return uploaded, nil
 }
 
+// PickAndImportXMind opens a native OS file picker for .xmind files and imports the selected file
+// into the active Vault (avoiding WebView2 <input type="file"> cancel/open crashes).
+func (a *App) PickAndImportXMind(parentFolder string) (*opencortex.ImportedXMindResult, error) {
+	if a.ctx == nil {
+		return nil, errors.New("app context not ready")
+	}
+	path, err := runtime.OpenFileDialog(a.ctx, runtime.OpenDialogOptions{
+		Title: "Import XMind File",
+		Filters: []runtime.FileFilter{
+			{DisplayName: "XMind Files (*.xmind)", Pattern: "*.xmind"},
+		},
+	})
+	if err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(path) == "" {
+		return nil, nil
+	}
+	fileName := filepath.Base(path)
+	runtime.EventsEmit(a.ctx, "opencortex:xmind-import-progress", opencortex.ImportXMindProgress{
+		Phase:    "reading",
+		Percent:  5,
+		FileName: fileName,
+	})
+	return a.srv.ImportXMindFileWithProgress(path, parentFolder, func(p opencortex.ImportXMindProgress) {
+		p.FileName = fileName
+		runtime.EventsEmit(a.ctx, "opencortex:xmind-import-progress", p)
+	})
+}
+
 // SetCloseToTray persists the close-to-tray behavior from the UI.
 func (a *App) SetCloseToTray(enabled bool) error {
 	return a.srv.SetCloseToTray(enabled)

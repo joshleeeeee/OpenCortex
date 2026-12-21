@@ -1,5 +1,6 @@
 import { apiFetch } from './api';
 import { useAppStore } from '../stores/useAppStore';
+import type { XMindImportProgress } from './desktop';
 import type { TreeSortMode } from './notesApi';
 import type {
   ImportXMindResponse,
@@ -58,15 +59,76 @@ export function deleteMindMapEntry(path: string): Promise<{ deleted: string }> {
   });
 }
 
-export function importXMindFile(file: File, parent = ''): Promise<ImportXMindResponse> {
+export function importXMindFile(
+  file: File,
+  parent = '',
+  onProgress?: (progress: XMindImportProgress) => void
+): Promise<ImportXMindResponse> {
   const formData = new FormData();
   formData.append('file', file);
   if (parent) {
     formData.append('parent', parent);
   }
-  return apiFetch<ImportXMindResponse>('/api/mindmaps/import-xmind', {
-    method: 'POST',
-    body: formData,
+  if (!onProgress) {
+    return apiFetch<ImportXMindResponse>('/api/mindmaps/import-xmind', {
+      method: 'POST',
+      body: formData,
+    });
+  }
+
+  return new Promise<ImportXMindResponse>((resolve, reject) => {
+    const { serverUrl, authToken } = useAppStore.getState();
+    const base = serverUrl.replace(/\/+$/, '');
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', `${base}/api/mindmaps/import-xmind`, true);
+    if (authToken) {
+      xhr.setRequestHeader('Authorization', `Bearer ${authToken}`);
+    }
+
+    xhr.upload.onprogress = (e) => {
+      if (e.lengthComputable && e.total > 0) {
+        onProgress({
+          phase: 'uploading',
+          percent: Math.max(5, Math.round((e.loaded / e.total) * 70)),
+          fileName: file.name,
+        });
+      }
+    };
+    xhr.upload.onload = () => {
+      onProgress({
+        phase: 'parsing',
+        percent: 78,
+        fileName: file.name,
+      });
+    };
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        try {
+          const parsed = JSON.parse(xhr.responseText) as ImportXMindResponse;
+          onProgress({
+            phase: 'done',
+            percent: 100,
+            fileName: file.name,
+          });
+          resolve(parsed);
+        } catch {
+          reject(new Error('Invalid server response'));
+        }
+        return;
+      }
+      let msg = `${xhr.status}: ${xhr.statusText}`;
+      try {
+        const errJson = JSON.parse(xhr.responseText) as { error?: string };
+        if (errJson?.error) msg = errJson.error;
+      } catch {
+        // ignore non-JSON errors
+      }
+      reject(new Error(msg));
+    };
+    xhr.onerror = () => {
+      reject(new Error('Network error while uploading .xmind file'));
+    };
+    xhr.send(formData);
   });
 }
 

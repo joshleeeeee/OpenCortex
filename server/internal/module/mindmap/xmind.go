@@ -24,10 +24,27 @@ type AssetStoreFunc func(origName string, data []byte) (*assets.AssetResponse, e
 // AssetReadFunc retrieves original lossless bytes & metadata for a given asset hash.
 type AssetReadFunc func(hash string) (data []byte, origName string, ext string, mimeType string, err error)
 
+// ImportProgress describes the live stage and completion percentage during .xmind import.
+type ImportProgress struct {
+	Phase    string `json:"phase"`   // "reading" | "parsing" | "assets" | "saving" | "done"
+	Percent  int    `json:"percent"` // 0..100
+	Current  int    `json:"current"`
+	Total    int    `json:"total"`
+	FileName string `json:"fileName,omitempty"`
+}
+
+// ImportProgressFunc receives progress updates during .xmind parsing and asset extraction.
+type ImportProgressFunc func(ImportProgress)
+
 // ParseXMind reads a .xmind ZIP archive supporting both modern XMind 2020+/Zen/2023+ (content.json)
 // and legacy XMind 8 (content.xml). Embedded images inside resources/ or attachments/ are imported
 // losslessly via storeAsset and replaced with OpenCortex assetHash references.
 func ParseXMind(zipBytes []byte, storeAsset AssetStoreFunc) (MindMapDoc, int, error) {
+	return ParseXMindWithProgress(zipBytes, storeAsset, nil)
+}
+
+// ParseXMindWithProgress parses a .xmind archive while optionally reporting progress updates.
+func ParseXMindWithProgress(zipBytes []byte, storeAsset AssetStoreFunc, onProgress ImportProgressFunc) (MindMapDoc, int, error) {
 	zr, err := zip.NewReader(bytes.NewReader(zipBytes), int64(len(zipBytes)))
 	if err != nil {
 		return MindMapDoc{}, 0, fmt.Errorf("invalid xmind zip archive: %w", err)
@@ -37,6 +54,7 @@ func ParseXMind(zipBytes []byte, storeAsset AssetStoreFunc) (MindMapDoc, int, er
 	filesByBase := make(map[string]*zip.File)
 	var contentJSONFile *zip.File
 	var contentXMLFile *zip.File
+	totalAssets := 0
 
 	for _, f := range zr.File {
 		norm := strings.TrimPrefix(path.Clean("/"+strings.ReplaceAll(f.Name, "\\", "/")), "/")
@@ -48,10 +66,21 @@ func ParseXMind(zipBytes []byte, storeAsset AssetStoreFunc) (MindMapDoc, int, er
 			contentJSONFile = f
 		} else if lower == "content.xml" {
 			contentXMLFile = f
+		} else if !f.FileInfo().IsDir() && (strings.HasPrefix(lower, "resources/") || strings.HasPrefix(lower, "attachments/")) {
+			totalAssets++
 		}
 	}
 
+	if onProgress != nil {
+		onProgress(ImportProgress{
+			Phase:   "parsing",
+			Percent: 15,
+			Total:   totalAssets,
+		})
+	}
+
 	importedHashes := make(map[string]*assets.AssetResponse)
+	processedAssets := 0
 	resolveXMindImage := func(src string) *TopicImage {
 		clean := strings.TrimSpace(src)
 		if clean == "" {
@@ -88,6 +117,23 @@ func ParseXMind(zipBytes []byte, storeAsset AssetStoreFunc) (MindMapDoc, int, er
 			return nil
 		}
 		importedHashes[res.Hash] = res
+		processedAssets++
+		if onProgress != nil {
+			denom := totalAssets
+			if processedAssets > denom {
+				denom = processedAssets
+			}
+			pct := 20
+			if denom > 0 {
+				pct = 20 + int(float64(processedAssets)/float64(denom)*68)
+			}
+			onProgress(ImportProgress{
+				Phase:   "assets",
+				Percent: pct,
+				Current: processedAssets,
+				Total:   denom,
+			})
+		}
 		ti := &TopicImage{
 			AssetHash: res.Hash,
 			OrigName:  res.OrigName,

@@ -39,10 +39,11 @@ type AppRuntime struct {
 	mu            sync.RWMutex
 	cfg           config.Config
 	appCfg        config.AppConfig
-	db            *sql.DB
-	moduleEngine  *gin.Engine
-	assetsHandler *assets.Handler
-	updater       *updateChecker
+	db             *sql.DB
+	moduleEngine   *gin.Engine
+	assetsHandler  *assets.Handler
+	mindmapHandler *mindmap.Handler
+	updater        *updateChecker
 }
 
 // NewAppRuntime initializes runtime state from persisted config.json (or explicit CLI flags).
@@ -121,7 +122,8 @@ func (rt *AppRuntime) openVaultLocked(vaultDir string) error {
 	notesHandler.Register(apiGroup.Group("/notes"))
 
 	assetsHandler := assets.NewHandler(cleanDir, db)
-	mindmap.NewHandler(cleanDir, assetsHandler).Register(apiGroup.Group("/mindmaps"))
+	mmHandler := mindmap.NewHandler(cleanDir, assetsHandler)
+	mmHandler.Register(apiGroup.Group("/mindmaps"))
 	todo.NewHandler(db).Register(apiGroup.Group("/todos"))
 	assetsHandler.Register(apiGroup.Group("/assets"))
 
@@ -129,6 +131,7 @@ func (rt *AppRuntime) openVaultLocked(vaultDir string) error {
 	rt.db = db
 	rt.moduleEngine = sub
 	rt.assetsHandler = assetsHandler
+	rt.mindmapHandler = mmHandler
 	rt.appCfg.VaultDir = cleanDir
 	rt.appCfg.Initialized = true
 
@@ -200,6 +203,24 @@ func (rt *AppRuntime) StoreMediaBytes(origName string, data []byte) (*assets.Ass
 		return nil, errors.New("vault not initialized")
 	}
 	return h.StoreBytes(origName, data)
+}
+
+// ImportXMindBytes parses raw .xmind bytes and stores the resulting mind map into the active Vault.
+func (rt *AppRuntime) ImportXMindBytes(filename string, data []byte, parentFolder string) (*mindmap.ImportXMindResult, error) {
+	return rt.ImportXMindBytesWithProgress(filename, data, parentFolder, nil)
+}
+
+// ImportXMindBytesWithProgress parses raw .xmind bytes while reporting progress updates.
+func (rt *AppRuntime) ImportXMindBytesWithProgress(filename string, data []byte, parentFolder string, onProgress mindmap.ImportProgressFunc) (*mindmap.ImportXMindResult, error) {
+	rt.mu.RLock()
+	h := rt.mindmapHandler
+	init := rt.appCfg.Initialized
+	rt.mu.RUnlock()
+	if !init || h == nil {
+		return nil, errors.New("vault not initialized")
+	}
+	res, _, err := h.ImportXMindBytesWithProgress(filename, data, parentFolder, onProgress)
+	return res, err
 }
 
 // GetAppConfig returns a copy of the current persisted AppConfig.

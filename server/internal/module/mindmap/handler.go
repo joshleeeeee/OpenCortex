@@ -497,6 +497,124 @@ func (h *Handler) deleteFile(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"deleted": relSlash})
 }
 
+// ImportXMindResult describes a newly imported mind map document.
+type ImportXMindResult struct {
+	Path           string      `json:"path"`
+	Name           string      `json:"name"`
+	Doc            *MindMapDoc `json:"doc"`
+	Mtime          int64       `json:"mtime"`
+	Size           int64       `json:"size"`
+	ImportedAssets int         `json:"importedAssets"`
+}
+
+// ImportXMindBytes parses raw .xmind archive bytes, saves extracted assets losslessly,
+// writes the resulting .mm.json file into the vault, and returns the created document metadata.
+func (h *Handler) ImportXMindBytes(filename string, zipBytes []byte, parentRaw string) (*ImportXMindResult, int, error) {
+	return h.ImportXMindBytesWithProgress(filename, zipBytes, parentRaw, nil)
+}
+
+// ImportXMindBytesWithProgress parses raw .xmind archive bytes while optionally reporting progress updates.
+func (h *Handler) ImportXMindBytesWithProgress(filename string, zipBytes []byte, parentRaw string, onProgress ImportProgressFunc) (*ImportXMindResult, int, error) {
+	var storeFn AssetStoreFunc
+	if h.assetsHandler != nil {
+		storeFn = h.assetsHandler.StoreBytes
+	}
+
+	doc, importedAssets, err := ParseXMindWithProgress(zipBytes, storeFn, onProgress)
+	if err != nil {
+		return nil, http.StatusBadRequest, err
+	}
+
+	if onProgress != nil {
+		onProgress(ImportProgress{
+			Phase:   "saving",
+			Percent: 92,
+		})
+	}
+
+	// Derive non-colliding filename inside optional parent folder
+	baseName := strings.TrimSpace(filepath.Base(filename))
+	baseName = strings.TrimSuffix(baseName, filepath.Ext(baseName))
+	if baseName == "" || baseName == "." {
+		if len(doc.Sheets) > 0 && doc.Sheets[0].Title != "" {
+			baseName = doc.Sheets[0].Title
+		} else {
+			baseName = "Imported"
+		}
+	}
+	// Strip unsafe path characters
+	baseName = sanitizeFilename(baseName)
+
+	parentRaw = strings.TrimSpace(parentRaw)
+	var parentRel string
+	if parentRaw != "" {
+		pr, _, err := h.resolveSafePath(parentRaw)
+		if err != nil {
+			return nil, http.StatusBadRequest, errors.New("invalid parent folder: " + err.Error())
+		}
+		parentRel = pr
+	}
+
+	candidateRel := ""
+	candidateAbs := ""
+	for i := 0; i < 1000; i++ {
+		name := baseName + FileSuffix
+		if i > 0 {
+			name = baseName + "-" + intToString(i+1) + FileSuffix
+		}
+		rel := name
+		if parentRel != "" {
+			rel = parentRel + "/" + name
+		}
+		r, a, err := h.resolveSafePath(rel)
+		if err != nil {
+			return nil, http.StatusBadRequest, err
+		}
+		if _, statErr := os.Stat(a); errors.Is(statErr, os.ErrNotExist) {
+			candidateRel = r
+			candidateAbs = a
+			break
+		}
+	}
+	if candidateAbs == "" {
+		return nil, http.StatusConflict, errors.New("could not allocate unique filename")
+	}
+
+	raw, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		return nil, http.StatusInternalServerError, errors.New("failed to serialize imported mind map")
+	}
+	if err := os.MkdirAll(filepath.Dir(candidateAbs), 0o755); err != nil {
+		return nil, http.StatusInternalServerError, errors.New("failed to create parent directory")
+	}
+	if err := atomicWriteFile(candidateAbs, raw); err != nil {
+		return nil, http.StatusInternalServerError, errors.New("failed to save imported mind map")
+	}
+
+	info, _ := os.Stat(candidateAbs)
+	var mtime, size int64
+	if info != nil {
+		mtime = info.ModTime().UnixMilli()
+		size = info.Size()
+	}
+
+	if onProgress != nil {
+		onProgress(ImportProgress{
+			Phase:   "done",
+			Percent: 100,
+		})
+	}
+
+	return &ImportXMindResult{
+		Path:           candidateRel,
+		Name:           filepath.Base(candidateAbs),
+		Doc:            &doc,
+		Mtime:          mtime,
+		Size:           size,
+		ImportedAssets: importedAssets,
+	}, http.StatusCreated, nil
+}
+
 func (h *Handler) importXMind(c *gin.Context) {
 	fileHeader, err := c.FormFile("file")
 	if err != nil {
@@ -517,97 +635,13 @@ func (h *Handler) importXMind(c *gin.Context) {
 		return
 	}
 
-	var storeFn AssetStoreFunc
-	if h.assetsHandler != nil {
-		storeFn = h.assetsHandler.StoreBytes
-	}
-
-	doc, importedAssets, err := ParseXMind(zipBytes, storeFn)
+	res, status, err := h.ImportXMindBytes(fileHeader.Filename, zipBytes, c.PostForm("parent"))
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		c.JSON(status, gin.H{"error": err.Error()})
 		return
 	}
 
-	// Derive non-colliding filename inside optional parent folder
-	baseName := strings.TrimSpace(filepath.Base(fileHeader.Filename))
-	baseName = strings.TrimSuffix(baseName, filepath.Ext(baseName))
-	if baseName == "" || baseName == "." {
-		if len(doc.Sheets) > 0 && doc.Sheets[0].Title != "" {
-			baseName = doc.Sheets[0].Title
-		} else {
-			baseName = "Imported"
-		}
-	}
-	// Strip unsafe path characters
-	baseName = sanitizeFilename(baseName)
-
-	parentRaw := strings.TrimSpace(c.PostForm("parent"))
-	var parentRel string
-	if parentRaw != "" {
-		pr, _, err := h.resolveSafePath(parentRaw)
-		if err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid parent folder: " + err.Error()})
-			return
-		}
-		parentRel = pr
-	}
-
-	candidateRel := ""
-	candidateAbs := ""
-	for i := 0; i < 1000; i++ {
-		name := baseName + FileSuffix
-		if i > 0 {
-			name = baseName + "-" + intToString(i+1) + FileSuffix
-		}
-		rel := name
-		if parentRel != "" {
-			rel = parentRel + "/" + name
-		}
-		r, a, err := h.resolveSafePath(rel)
-		if err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-			return
-		}
-		if _, statErr := os.Stat(a); errors.Is(statErr, os.ErrNotExist) {
-			candidateRel = r
-			candidateAbs = a
-			break
-		}
-	}
-	if candidateAbs == "" {
-		c.JSON(http.StatusConflict, gin.H{"error": "could not allocate unique filename"})
-		return
-	}
-
-	raw, err := json.MarshalIndent(doc, "", "  ")
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to serialize imported mind map"})
-		return
-	}
-	if err := os.MkdirAll(filepath.Dir(candidateAbs), 0o755); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to create parent directory"})
-		return
-	}
-	if err := atomicWriteFile(candidateAbs, raw); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to save imported mind map"})
-		return
-	}
-
-	info, _ := os.Stat(candidateAbs)
-	var mtime, size int64
-	if info != nil {
-		mtime = info.ModTime().UnixMilli()
-		size = info.Size()
-	}
-
-	c.JSON(http.StatusCreated, gin.H{
-		"path":           candidateRel,
-		"name":           filepath.Base(candidateAbs),
-		"doc":            doc,
-		"mtime":          mtime,
-		"size":           size,
-		"importedAssets": importedAssets,
-	})
+	c.JSON(http.StatusCreated, res)
 }
 
 func (h *Handler) exportXMind(c *gin.Context) {

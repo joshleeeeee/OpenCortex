@@ -26,7 +26,9 @@ import {
   Image as ImageIcon,
   ImagePlus,
   LayoutGrid,
+  Maximize,
   Maximize2,
+  Minimize,
   Minimize2,
   Minus,
   MousePointer2,
@@ -100,7 +102,7 @@ import {
   renderEquationHtml,
   subscribeEquationFontsReady,
 } from './equation';
-import { BranchShapeIcon, getBranchShapeLabel } from './BranchShapeIcon';
+import { getBranchShapeLabel } from './BranchShapeIcon';
 import {
   contrastTextFor,
   getMapThemePresetLabel,
@@ -154,6 +156,8 @@ interface MindMapCanvasProps {
   onExport: (kind: 'xmind' | 'svg' | 'png' | 'md') => void;
   onUndo: () => void;
   onRedo: () => void;
+  isFullscreen?: boolean;
+  onToggleFullscreen?: () => void;
 }
 
 interface ViewTransform {
@@ -218,6 +222,8 @@ export const MindMapCanvas = forwardRef<MindMapCanvasHandle, MindMapCanvasProps>
       onExport,
       onUndo,
       onRedo,
+      isFullscreen = false,
+      onToggleFullscreen,
     },
     ref
   ) {
@@ -359,8 +365,6 @@ export const MindMapCanvas = forwardRef<MindMapCanvasHandle, MindMapCanvasProps>
       currW: number;
       captured: boolean;
     } | null>(null);
-
-    const [branchShapeMenuOpen, setBranchShapeMenuOpen] = useState(false);
 
     const [contextMenu, setContextMenu] = useState<{
       x: number;
@@ -516,7 +520,6 @@ export const MindMapCanvas = forwardRef<MindMapCanvasHandle, MindMapCanvasProps>
       setCodeMeta(null);
       setContextMenu(null);
       setHoveredNote(null);
-      setBranchShapeMenuOpen(false);
     }, [sheet.id]);
 
     useEffect(() => {
@@ -1129,9 +1132,9 @@ export const MindMapCanvas = forwardRef<MindMapCanvasHandle, MindMapCanvasProps>
       }
 
       if (e.key === 'Escape') {
-        if (branchShapeMenuOpen) setBranchShapeMenuOpen(false);
-        else if (searchOpen) onSearchOpenChange(false);
+        if (searchOpen) onSearchOpenChange(false);
         else if (contextMenu) setContextMenu(null);
+        else if (isFullscreen && onToggleFullscreen) onToggleFullscreen();
         return;
       }
 
@@ -1295,7 +1298,6 @@ export const MindMapCanvas = forwardRef<MindMapCanvasHandle, MindMapCanvasProps>
     );
 
     const handleCanvasPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-      if (branchShapeMenuOpen) setBranchShapeMenuOpen(false);
       if (editingId) return;
       const isRightPan = e.button === 2;
       const isMiddlePan = e.button === 1;
@@ -3550,62 +3552,11 @@ export const MindMapCanvas = forwardRef<MindMapCanvasHandle, MindMapCanvasProps>
           </div>
         )}
 
-        {/* Bottom Floating Toolbar + Branch Shape Popover */}
+        {/* Bottom Floating Toolbar */}
         <div
           onPointerDown={(e) => e.stopPropagation()}
           className="pointer-events-none absolute bottom-3 left-1/2 z-20 flex max-w-[96%] -translate-x-1/2 flex-col items-center gap-2"
         >
-          {branchShapeMenuOpen && (
-            <div
-              data-branch-shape-menu="true"
-              className="pointer-events-auto flex flex-col gap-0.5 rounded-2xl border border-oc-border bg-oc-sidebar/95 p-1.5 shadow-2xl backdrop-blur"
-            >
-              <button
-                type="button"
-                data-branch-shape-option="auto"
-                onClick={() => {
-                  onChangeBranchShape(undefined);
-                  setBranchShapeMenuOpen(false);
-                }}
-                className={`flex items-center gap-2.5 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-left text-xs transition ${
-                  !sheet.branchShape
-                    ? 'bg-oc-accent/15 font-medium text-oc-accent'
-                    : 'text-oc-text hover:bg-oc-elevated'
-                }`}
-              >
-                <span className="flex h-3.5 w-4 items-center justify-center text-[10px]">A</span>
-                <span>{mw.branchShapeSheetAuto}</span>
-              </button>
-              <div className="my-0.5 h-px bg-oc-border" />
-              <div className="grid grid-cols-2 gap-1">
-                {BRANCH_SHAPES.map((shape) => {
-                  const label = getBranchShapeLabel(shape, mw);
-                  const active = sheet.branchShape === shape;
-                  return (
-                    <button
-                      key={shape}
-                      type="button"
-                      data-branch-shape-option={shape}
-                      onClick={() => {
-                        onChangeBranchShape(shape);
-                        setBranchShapeMenuOpen(false);
-                      }}
-                      title={label}
-                      className={`flex items-center gap-2 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-left text-xs transition ${
-                        active
-                          ? 'bg-oc-accent/15 font-medium text-oc-accent ring-1 ring-oc-accent/35'
-                          : 'text-oc-text hover:bg-oc-elevated'
-                      }`}
-                    >
-                      <BranchShapeIcon shape={shape} className="h-4 w-5 shrink-0" />
-                      <span>{label}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
           <div
             data-canvas-floating-toolbar="true"
             className="pointer-events-auto flex max-w-full items-center gap-1 overflow-x-auto rounded-2xl border border-oc-border bg-oc-sidebar/95 px-2 py-1.5 shadow-2xl ring-1 ring-black/10 backdrop-blur dark:ring-white/10"
@@ -3658,61 +3609,6 @@ export const MindMapCanvas = forwardRef<MindMapCanvasHandle, MindMapCanvasProps>
 
           <div className="mx-1 h-4 w-px bg-oc-border" />
 
-          {/* Layout Segmented Control */}
-          <div className="flex items-center rounded-lg bg-oc-bg p-0.5 text-[11px]">
-            {(
-              [
-                { id: 'logic-right', label: mw.layoutLogicRight },
-                { id: 'mindmap', label: mw.layoutMindmap },
-                { id: 'org-down', label: mw.layoutOrgDown },
-              ] as const
-            ).map((opt) => (
-              <button
-                key={opt.id}
-                type="button"
-                onClick={() => onChangeLayout(opt.id)}
-                className={`whitespace-nowrap rounded-md px-2 py-1 font-medium transition ${
-                  sheet.layout === opt.id
-                    ? 'bg-oc-accent text-white shadow-sm'
-                    : 'text-oc-muted hover:text-oc-text'
-                }`}
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
-
-          <div className="mx-1 h-4 w-px bg-oc-border" />
-
-          {/* Branch Shape Popover Trigger */}
-          <button
-            type="button"
-            data-branch-shape-btn="true"
-            onClick={() => setBranchShapeMenuOpen((v) => !v)}
-            className={`rounded-lg p-1.5 transition ${
-              branchShapeMenuOpen || sheet.branchShape
-                ? 'bg-oc-accent/15 text-oc-accent'
-                : 'text-oc-muted hover:bg-oc-elevated hover:text-oc-text'
-            }`}
-            title={mw.branchShape}
-          >
-            <BranchShapeIcon shape={sheetVisual.branchShape} className="h-3.5 w-4" />
-          </button>
-
-          {/* Rainbow Branches Toggle */}
-          <button
-            type="button"
-            onClick={onToggleRainbow}
-            className={`rounded-lg p-1.5 transition ${
-              rainbowBranches
-                ? 'bg-oc-accent/15 text-oc-accent'
-                : 'text-oc-muted hover:bg-oc-elevated hover:text-oc-text'
-            }`}
-            title={rainbowBranches ? mw.rainbowBranches : mw.monochromeBranches}
-          >
-            <Palette className="h-3.5 w-3.5" />
-          </button>
-
           {/* Wheel Mode Toggle */}
           <button
             type="button"
@@ -3750,8 +3646,47 @@ export const MindMapCanvas = forwardRef<MindMapCanvasHandle, MindMapCanvasProps>
           >
             <Minimize2 className="h-3.5 w-3.5" />
           </button>
+
+          {onToggleFullscreen && (
+            <>
+              <div className="mx-1 h-4 w-px bg-oc-border" />
+              <button
+                type="button"
+                data-canvas-fullscreen-btn="true"
+                onClick={onToggleFullscreen}
+                className={`rounded-lg p-1.5 transition ${
+                  isFullscreen
+                    ? 'bg-oc-accent/15 text-oc-accent'
+                    : 'text-oc-muted hover:bg-oc-elevated hover:text-oc-text'
+                }`}
+                title={isFullscreen ? mw.exitFullscreen : mw.enterFullscreen}
+              >
+                {isFullscreen ? (
+                  <Minimize className="h-3.5 w-3.5" />
+                ) : (
+                  <Maximize className="h-3.5 w-3.5" />
+                )}
+              </button>
+            </>
+          )}
           </div>
         </div>
+
+        {isFullscreen && onToggleFullscreen && (
+          <button
+            type="button"
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={onToggleFullscreen}
+            className="absolute right-4 top-4 z-30 inline-flex items-center gap-1.5 rounded-xl border border-oc-border bg-oc-sidebar/90 px-3 py-1.5 text-xs font-medium text-oc-text shadow-lg backdrop-blur transition hover:bg-oc-elevated"
+            title={mw.exitFullscreen}
+          >
+            <Minimize className="h-3.5 w-3.5 text-oc-accent" />
+            <span>{mw.exitFullscreen}</span>
+            <kbd className="ml-0.5 rounded bg-oc-bg px-1.5 py-0.5 font-mono text-[10px] text-oc-muted">
+              Esc
+            </kbd>
+          </button>
+        )}
 
         <ContextMenu
           open={Boolean(contextMenu)}

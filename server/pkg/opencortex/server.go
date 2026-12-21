@@ -3,6 +3,7 @@ package opencortex
 import (
 	"context"
 	"errors"
+	"io"
 	"io/fs"
 	"log"
 	"net/http"
@@ -14,11 +15,18 @@ import (
 	"github.com/opencortex-dev/opencortex/server/internal/api"
 	"github.com/opencortex-dev/opencortex/server/internal/config"
 	"github.com/opencortex-dev/opencortex/server/internal/module/assets"
+	"github.com/opencortex-dev/opencortex/server/internal/module/mindmap"
 	"github.com/opencortex-dev/opencortex/server/internal/webui"
 )
 
 // UploadedAsset describes a lossless asset stored in the active Vault.
 type UploadedAsset = assets.AssetResponse
+
+// ImportedXMindResult describes a newly imported mind map stored in the active Vault.
+type ImportedXMindResult = mindmap.ImportXMindResult
+
+// ImportXMindProgress describes the live stage and completion percentage during .xmind import.
+type ImportXMindProgress = mindmap.ImportProgress
 
 // Options configures an embedded OpenCortex server instance.
 type Options struct {
@@ -133,6 +141,33 @@ func (i *Instance) StoreMediaFile(filePath string) (*UploadedAsset, error) {
 		return nil, err
 	}
 	return i.rt.StoreMediaBytes(filepath.Base(filePath), data)
+}
+
+// ImportXMindFile reads a local .xmind archive (capped at 128 MB) and imports it into the active Vault.
+func (i *Instance) ImportXMindFile(filePath string, parentFolder string) (*ImportedXMindResult, error) {
+	return i.ImportXMindFileWithProgress(filePath, parentFolder, nil)
+}
+
+// ImportXMindFileWithProgress reads a local .xmind archive (capped at 128 MB) and imports it while reporting progress.
+func (i *Instance) ImportXMindFileWithProgress(filePath string, parentFolder string, onProgress func(ImportXMindProgress)) (*ImportedXMindResult, error) {
+	fileName := filepath.Base(filePath)
+	if onProgress != nil {
+		onProgress(ImportXMindProgress{
+			Phase:    "reading",
+			Percent:  8,
+			FileName: fileName,
+		})
+	}
+	f, err := os.Open(filePath)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, 128<<20))
+	if err != nil {
+		return nil, err
+	}
+	return i.rt.ImportXMindBytesWithProgress(fileName, data, parentFolder, onProgress)
 }
 
 // Close gracefully stops the HTTP server and closes the active SQLite database.

@@ -36,6 +36,13 @@ import {
   moveMindMapEntry,
   saveMindMapFile,
 } from '../../services/mindmapApi';
+import {
+  isDesktopApp,
+  onXMindImportProgress,
+  pickAndImportXMind,
+  pickAndUploadMedia,
+  type XMindImportProgress,
+} from '../../services/desktop';
 import { uploadAsset, type TreeSortMode } from '../../services/notesApi';
 import { useAppStore } from '../../stores/useAppStore';
 import { getThemePreset } from '../../themes/presets';
@@ -201,6 +208,26 @@ export function MindMapPage() {
 
   const [lightbox, setLightbox] = useState<{ src: string; alt: string } | null>(null);
   const [toast, setToast] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
+  const [canvasFullscreen, setCanvasFullscreen] = useState(false);
+  const [importProgress, setImportProgress] = useState<XMindImportProgress | null>(null);
+  const importClearTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const unsubscribe = onXMindImportProgress((progress) => {
+      if (importClearTimerRef.current !== null) {
+        window.clearTimeout(importClearTimerRef.current);
+        importClearTimerRef.current = null;
+      }
+      setImportProgress(progress);
+    });
+    return () => {
+      unsubscribe();
+      if (importClearTimerRef.current !== null) {
+        window.clearTimeout(importClearTimerRef.current);
+        importClearTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const canvasRef = useRef<MindMapCanvasHandle | null>(null);
   const xmindInputRef = useRef<HTMLInputElement | null>(null);
@@ -376,6 +403,12 @@ export function MindMapPage() {
     if (!activeDoc || !activeDoc.sheets.length) return null;
     return activeDoc.sheets.find((s) => s.id === activeDoc.activeSheetId) ?? activeDoc.sheets[0];
   }, [activeDoc]);
+
+  useEffect(() => {
+    if (viewMode === 'outliner' || !activeSheet) {
+      setCanvasFullscreen(false);
+    }
+  }, [viewMode, activeSheet]);
 
   const primarySelectedId =
     selectedNodeIds.length > 0 ? selectedNodeIds[selectedNodeIds.length - 1] : null;
@@ -602,6 +635,29 @@ export function MindMapPage() {
     [activeSheet, preset]
   );
 
+  const applyUploadedImageToNode = useCallback(
+    (
+      res: { hash: string; width?: number; height?: number; origName: string },
+      nodeId: string
+    ) => {
+      if (!activeSheet) return;
+      const curDoc = activeDocRef.current;
+      const curSheet =
+        curDoc?.sheets.find((s) => s.id === curDoc.activeSheetId) ?? activeSheet;
+      const nextRoot = updateNode(curSheet.rootTopic, nodeId, (n) => ({
+        ...n,
+        image: {
+          assetHash: res.hash,
+          width: res.width,
+          height: res.height,
+          origName: res.origName,
+        },
+      }));
+      handleUpdateRoot(nextRoot, 'push');
+    },
+    [activeSheet, handleUpdateRoot]
+  );
+
   const uploadImageForNode = useCallback(
     async (file: File, targetNodeId?: string) => {
       const nodeId = targetNodeId ?? primarySelectedId;
@@ -613,27 +669,34 @@ export function MindMapPage() {
           showToast('error', 'Please choose an image file');
           return;
         }
-        const curDoc = activeDocRef.current;
-        const curSheet =
-          curDoc?.sheets.find((s) => s.id === curDoc.activeSheetId) ?? activeSheet;
-        const nextRoot = updateNode(curSheet.rootTopic, nodeId, (n) => ({
-          ...n,
-          image: {
-            assetHash: res.hash,
-            width: res.width,
-            height: res.height,
-            origName: res.origName,
-          },
-        }));
-        handleUpdateRoot(nextRoot, 'push');
+        applyUploadedImageToNode(res, nodeId);
       } catch (err) {
         showToast('error', err instanceof Error ? err.message : 'Upload failed');
       } finally {
         setUploadingImage(false);
       }
     },
-    [activeSheet, primarySelectedId, handleUpdateRoot, showToast]
+    [activeSheet, primarySelectedId, applyUploadedImageToNode, showToast]
   );
+
+  const triggerUploadNodeImage = useCallback(async () => {
+    if (isDesktopApp()) {
+      if (!activeSheet || !primarySelectedId) return;
+      setUploadingImage(true);
+      try {
+        const assets = await pickAndUploadMedia('image');
+        if (assets && assets.length > 0) {
+          applyUploadedImageToNode(assets[0], primarySelectedId);
+        }
+      } catch (err) {
+        showToast('error', err instanceof Error ? err.message : 'Upload failed');
+      } finally {
+        setUploadingImage(false);
+      }
+      return;
+    }
+    imageInputRef.current?.click();
+  }, [activeSheet, primarySelectedId, applyUploadedImageToNode, showToast]);
 
   const handleCopyNodes = useCallback(
     (ids: string[]) => {
@@ -932,15 +995,61 @@ export function MindMapPage() {
     }
   };
 
+  const clearImportProgressLater = useCallback((delayMs: number) => {
+    if (importClearTimerRef.current !== null) {
+      window.clearTimeout(importClearTimerRef.current);
+      importClearTimerRef.current = null;
+    }
+    if (delayMs <= 0) {
+      setImportProgress(null);
+      return;
+    }
+    importClearTimerRef.current = window.setTimeout(() => {
+      importClearTimerRef.current = null;
+      setImportProgress(null);
+    }, delayMs);
+  }, []);
+
   const triggerImportXMind = (parentFolder = '') => {
+    if (importProgress) return;
+    if (isDesktopApp()) {
+      void (async () => {
+        let succeeded = false;
+        try {
+          const res = await pickAndImportXMind(parentFolder);
+          if (!res) {
+            clearImportProgressLater(0);
+            return;
+          }
+          succeeded = true;
+          await loadTree(sortMode);
+          await openMap(res.path);
+          const displayName = stripSuffix(res.name);
+          showToast(
+            'success',
+            res.importedAssets > 0
+              ? t(mw.importSuccessWithAssets, { name: displayName, count: res.importedAssets })
+              : t(mw.importSuccess, { name: displayName })
+          );
+        } catch (err) {
+          showToast('error', err instanceof Error ? err.message : mw.importFailed);
+        } finally {
+          clearImportProgressLater(succeeded ? 250 : 0);
+        }
+      })();
+      return;
+    }
     importTargetFolderRef.current = parentFolder;
     xmindInputRef.current?.click();
   };
 
   const importXMindObject = useCallback(
     async (file: File, parentFolder = '') => {
+      let succeeded = false;
+      setImportProgress({ phase: 'uploading', percent: 5, fileName: file.name });
       try {
-        const res = await importXMindFile(file, parentFolder);
+        const res = await importXMindFile(file, parentFolder, setImportProgress);
+        succeeded = true;
         await loadTree(sortMode);
         await openMap(res.path);
         const displayName = stripSuffix(res.name);
@@ -952,9 +1061,21 @@ export function MindMapPage() {
         );
       } catch (err) {
         showToast('error', err instanceof Error ? err.message : mw.importFailed);
+      } finally {
+        clearImportProgressLater(succeeded ? 250 : 0);
       }
     },
-    [loadTree, sortMode, openMap, showToast, t, mw.importSuccessWithAssets, mw.importSuccess, mw.importFailed]
+    [
+      loadTree,
+      sortMode,
+      openMap,
+      showToast,
+      t,
+      mw.importSuccessWithAssets,
+      mw.importSuccess,
+      mw.importFailed,
+      clearImportProgressLater,
+    ]
   );
 
   const handleXMindFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -1386,7 +1507,13 @@ export function MindMapPage() {
         </header>
 
         {/* Canvas Area */}
-        <div className="relative min-h-0 flex-1">
+        <div
+          className={
+            canvasFullscreen
+              ? 'fixed inset-0 z-40 bg-oc-bg'
+              : 'relative min-h-0 flex-1'
+          }
+        >
           {loadingMap ? (
             <div className="flex h-full items-center justify-center text-sm text-oc-muted">
               <Loader2 className="mr-2 h-4 w-4 animate-spin" />
@@ -1420,7 +1547,7 @@ export function MindMapPage() {
                 onToggleRainbow={handleToggleRainbow}
                 onToggleWheelMode={toggleWheelMode}
                 onOpenImage={(src, alt) => setLightbox({ src, alt })}
-                onUploadImageForSelected={() => imageInputRef.current?.click()}
+                onUploadImageForSelected={() => void triggerUploadNodeImage()}
                 onDropImageOnNode={(nodeId, file) => void uploadImageForNode(file, nodeId)}
                 onDropXMindFile={(file) => void importXMindObject(file, '')}
                 onCopyNodes={handleCopyNodes}
@@ -1430,6 +1557,8 @@ export function MindMapPage() {
                 onExport={(kind) => void handleExport(kind)}
                 onUndo={handleUndo}
                 onRedo={handleRedo}
+                isFullscreen={canvasFullscreen}
+                onToggleFullscreen={() => setCanvasFullscreen((v) => !v)}
               />
             )
           ) : (
@@ -1572,7 +1701,7 @@ export function MindMapPage() {
             onChangeBranchShape={handleChangeBranchShape}
             onToggleRainbow={handleToggleRainbow}
             onUpdateSheetTheme={handleUpdateSheetTheme}
-            onUploadImage={() => imageInputRef.current?.click()}
+            onUploadImage={() => void triggerUploadNodeImage()}
             onOpenImage={(src, alt) => setLightbox({ src, alt })}
             onClose={toggleInspector}
           />
@@ -1587,6 +1716,54 @@ export function MindMapPage() {
         entries={sheetMenuEntries}
         onClose={() => setSheetMenu(null)}
       />
+
+      {/* Floating XMind Import Progress Card */}
+      {importProgress && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-5 right-5 z-50 w-80 rounded-xl border border-oc-border bg-oc-panel/95 p-3.5 shadow-2xl backdrop-blur-md"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-2">
+              <Loader2 className="h-4 w-4 shrink-0 animate-spin text-oc-accent" />
+              <span className="truncate text-xs font-semibold text-oc-text">
+                {mw.importingTitle}
+              </span>
+            </div>
+            <span className="shrink-0 font-mono text-[11px] font-medium text-oc-accent">
+              {Math.min(100, Math.max(0, Math.round(importProgress.percent)))}%
+            </span>
+          </div>
+          {importProgress.fileName && (
+            <p className="mt-1.5 truncate text-[11px] font-medium text-oc-text/85">
+              {importProgress.fileName}
+            </p>
+          )}
+          <p className="mt-0.5 truncate text-[11px] text-oc-muted">
+            {importProgress.phase === 'reading'
+              ? mw.importPhaseReading
+              : importProgress.phase === 'uploading'
+                ? mw.importPhaseUploading
+                : importProgress.phase === 'parsing'
+                  ? mw.importPhaseParsing
+                  : importProgress.phase === 'assets'
+                    ? t(mw.importPhaseAssets, {
+                        current: importProgress.current ?? 0,
+                        total: importProgress.total ?? 0,
+                      })
+                    : importProgress.phase === 'saving'
+                      ? mw.importPhaseSaving
+                      : mw.importPhaseDone}
+          </p>
+          <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-oc-border/70">
+            <div
+              className="h-full rounded-full bg-oc-accent transition-all duration-200 ease-out"
+              style={{ width: `${Math.min(100, Math.max(4, importProgress.percent))}%` }}
+            />
+          </div>
+        </div>
+      )}
 
       {/* Lossless 100% Original Image Lightbox */}
       {lightbox && (

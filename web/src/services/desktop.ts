@@ -10,9 +10,24 @@ export interface UploadedAssetResult {
   thumbUrl: string;
 }
 
+export interface ImportedXMindDesktopResult {
+  path: string;
+  name: string;
+  importedAssets: number;
+}
+
+export interface XMindImportProgress {
+  phase: 'reading' | 'uploading' | 'parsing' | 'assets' | 'saving' | 'done';
+  percent: number;
+  current?: number;
+  total?: number;
+  fileName?: string;
+}
+
 interface WailsAppBindings {
   PickVaultDirectory?: (defaultDir: string) => Promise<string>;
   PickAndUploadMedia?: (kind: 'all' | 'image' | 'video') => Promise<UploadedAssetResult[]>;
+  PickAndImportXMind?: (parentFolder: string) => Promise<ImportedXMindDesktopResult | null>;
   DownloadAndInstallUpdate?: (url: string, filename: string) => Promise<void>;
   OpenExternalURL?: (url: string) => Promise<void>;
   SetCloseToTray?: (enabled: boolean) => Promise<void>;
@@ -47,6 +62,28 @@ export async function pickAndUploadMedia(
   if (!app?.PickAndUploadMedia) return null;
   const list = await app.PickAndUploadMedia(kind);
   return Array.isArray(list) ? list : [];
+}
+
+export async function pickAndImportXMind(
+  parentFolder = ''
+): Promise<ImportedXMindDesktopResult | null> {
+  const app = getWailsApp();
+  if (!app?.PickAndImportXMind) return null;
+  const result = await app.PickAndImportXMind(parentFolder);
+  return result && result.path ? result : null;
+}
+
+export function onXMindImportProgress(cb: (progress: XMindImportProgress) => void): () => void {
+  if (typeof window === 'undefined') return () => {};
+  const rt = (
+    window as unknown as {
+      runtime?: {
+        EventsOn?: (event: string, listener: (data: XMindImportProgress) => void) => () => void;
+      };
+    }
+  ).runtime;
+  if (!rt?.EventsOn) return () => {};
+  return rt.EventsOn('opencortex:xmind-import-progress', cb);
 }
 
 export async function downloadAndInstallUpdate(url: string, filename: string): Promise<boolean> {
