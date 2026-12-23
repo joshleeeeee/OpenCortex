@@ -6,6 +6,14 @@ export interface PresetCopy {
 }
 
 export const zh = {
+  mobileServer: {
+    title: '连接 OpenCortex',
+    hint: '输入已完成初始化的电脑或服务器地址。推荐使用 HTTPS，仅在可信局域网内使用 HTTP。',
+    connect: '连接服务器',
+    change: '切换服务器',
+    failed: '连接失败。请检查地址、服务状态和本地网络权限。',
+    setup: '请先在电脑上完成 OpenCortex 初始化，再重新连接。',
+  },
   nav: {
     notes: '笔记',
     mindmap: '导图',

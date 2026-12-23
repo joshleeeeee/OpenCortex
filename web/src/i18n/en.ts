@@ -1,6 +1,14 @@
 import type { Messages } from './zh';
 
 export const en: Messages = {
+  mobileServer: {
+    title: 'Connect to OpenCortex',
+    hint: 'Enter the address of a configured server. Use HTTPS where possible and HTTP only on a trusted local network.',
+    connect: 'Connect',
+    change: 'Change server',
+    failed: 'Check the server address, availability and local network permission.',
+    setup: 'Complete setup on your computer before connecting.',
+  },
   nav: {
     notes: 'Notes',
     mindmap: 'Mindmap',

@@ -5,10 +5,11 @@ import { loginWithPassword } from '../../services/api';
 import { useAppStore } from '../../stores/useAppStore';
 
 interface LockScreenProps {
+  onChangeServer?: () => void;
   onUnlocked: () => void;
 }
 
-export function LockScreen({ onUnlocked }: LockScreenProps) {
+export function LockScreen({ onUnlocked, onChangeServer }: LockScreenProps) {
   const { messages } = useI18n();
   const au = messages.auth;
   const setSessionToken = useAppStore((s) => s.setSessionToken);
@@ -99,6 +100,12 @@ export function LockScreen({ onUnlocked }: LockScreenProps) {
             {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
             <span>{submitting ? au.unlocking : au.unlockBtn}</span>
           </button>
+          {onChangeServer && (
+            <button type="button" disabled={submitting} onClick={onChangeServer}
+              className="w-full py-3 text-sm text-oc-accent">
+              {messages.mobileServer.change}
+            </button>
+          )}
         </div>
       </form>
     </div>

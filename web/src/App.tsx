@@ -1,4 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { Capacitor } from '@capacitor/core';
+import { ServerConnection } from './features/onboarding/ServerConnection';
+import { probeServer } from './services/mobileServer';
 import { Loader2 } from 'lucide-react';
 import { GlobalContextMenu } from './components/GlobalContextMenu';
 import { Layout } from './components/Layout';
@@ -11,6 +14,8 @@ import { TodoPage } from './features/todo/TodoPage';
 import { fetchSystemStatus, verifyAuth } from './services/api';
 import { type SystemStatus, useAppStore } from './stores/useAppStore';
 
+const ios = Capacitor.getPlatform() === 'ios';
+
 export default function App() {
   const {
     activeTab,
@@ -20,6 +25,7 @@ export default function App() {
     setLocked,
     setConnectionStatus,
   } = useAppStore();
+  const [connect, setConnect] = useState<'open' | 'failed' | 'setup' | null>(null);
   const [bootstrapping, setBootstrapping] = useState(true);
   const [zoomHud, setZoomHud] = useState<number | null>(null);
   const zoomTimerRef = useRef<number | null>(null);
@@ -27,7 +33,16 @@ export default function App() {
   const bootstrap = useCallback(async () => {
     setBootstrapping(true);
     try {
-      const status = await fetchSystemStatus();
+      const { serverUrl } = useAppStore.getState();
+      if (ios && !serverUrl) {
+        setConnect('open');
+        return;
+      }
+      const status = ios ? await probeServer(serverUrl) : await fetchSystemStatus();
+      if (ios && !status.initialized) {
+        setConnect('setup');
+        return;
+      }
       setSystemStatus(status);
       setConnectionStatus('connected');
 
@@ -52,6 +67,7 @@ export default function App() {
         setLocked(false);
       }
     } catch {
+      if (ios) setConnect('failed');
       setConnectionStatus('offline');
       setLocked(false);
     } finally {
@@ -134,10 +150,18 @@ export default function App() {
         <Loader2 className="h-6 w-6 animate-spin" />
       </div>
     );
+  } else if (connect) {
+    content = (
+      <div className="h-full overflow-auto p-4">
+        <div className="flex min-h-full items-center">
+          <ServerConnection initialError={connect === 'open' ? undefined : connect} />
+        </div>
+      </div>
+    );
   } else if (systemStatus && !systemStatus.initialized) {
     content = <SetupWizard status={systemStatus} onComplete={handleSetupComplete} />;
   } else if (locked) {
-    content = <LockScreen onUnlocked={() => setLocked(false)} />;
+    content = <LockScreen onUnlocked={() => setLocked(false)} onChangeServer={ios ? () => setConnect('open') : undefined} />;
   } else {
     content = (
       <Layout>
