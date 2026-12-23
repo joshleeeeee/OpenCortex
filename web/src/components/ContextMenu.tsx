@@ -1,3 +1,4 @@
+import { shortcutLabel } from '../services/shortcuts';
 import {
   useCallback,
   useEffect,
@@ -208,7 +209,7 @@ function SubmenuPanel({
             <span className="min-w-0 flex-1 truncate">{entry.label}</span>
             {entry.shortcut && (
               <span className="ml-3 shrink-0 font-mono text-[10px] text-oc-muted/85">
-                {entry.shortcut}
+                {shortcutLabel(entry.shortcut)}
               </span>
             )}
           </button>
@@ -476,7 +477,7 @@ export function ContextMenu({ open, x, y, entries, onClose }: ContextMenuProps) 
               ) : (
                 entry.shortcut && (
                   <span className="ml-3 shrink-0 font-mono text-[10px] text-oc-muted/85">
-                    {entry.shortcut}
+                    {shortcutLabel(entry.shortcut)}
                   </span>
                 )
               )}

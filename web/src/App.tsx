@@ -1,3 +1,4 @@
+import { shortcutLabel } from './services/shortcuts';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { ServerConnection } from './features/onboarding/ServerConnection';
@@ -183,7 +184,7 @@ export default function App() {
           className="pointer-events-none fixed bottom-6 left-1/2 z-[10001] flex -translate-x-1/2 items-center gap-2 rounded-full border border-oc-border bg-oc-elevated/95 px-3.5 py-1.5 font-medium text-oc-text shadow-lg shadow-black/30 backdrop-blur-md"
         >
           <span className="tabular-nums">{zoomHud}%</span>
-          <span className="text-oc-muted">· Ctrl+0</span>
+          <span className="text-oc-muted">· {shortcutLabel('Ctrl+0')}</span>
         </div>
       )}
     </div>
