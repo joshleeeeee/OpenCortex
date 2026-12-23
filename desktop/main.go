@@ -52,7 +52,6 @@ func main() {
 			IsZoomControlEnabled: false,
 		},
 		Mac: &mac.Options{
-			TitleBar: mac.TitleBarHiddenInset(),
 			About: &mac.AboutInfo{
 				Title:   "OpenCortex",
 				Message: "Local-first Markdown notes, Mind maps, and Calendar & TODO hub.\nVersion " + opencortex.Version(),
