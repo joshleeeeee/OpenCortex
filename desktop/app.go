@@ -38,7 +38,8 @@ func (a *App) OnStartup(ctx context.Context) {
 }
 
 func (a *App) OnBeforeClose(ctx context.Context) (prevent bool) {
-	if a.forceQuit.Load() {
+	// macOS has no tray icon to restore a hidden window.
+	if goruntime.GOOS == "darwin" || a.forceQuit.Load() {
 		return false
 	}
 	if a.srv.CloseToTray() {

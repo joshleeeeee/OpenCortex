@@ -9,7 +9,8 @@ import {
 } from '../services/desktop';
 
 export function TitleBar() {
-  const desktop = isDesktopApp();
+  // Only Windows uses a frameless Wails window.
+  const desktop = isDesktopApp() && navigator.platform.startsWith('Win');
   const [maximised, setMaximised] = useState(false);
 
   useEffect(() => {

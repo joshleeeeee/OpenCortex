@@ -1,3 +1,5 @@
+import { Capacitor } from '@capacitor/core';
+import { ServerConnection } from '../onboarding/ServerConnection';
 import { useEffect, useState } from 'react';
 import {
   BookOpen,
@@ -776,6 +778,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
                   </div>
                 </div>
 
+                {Capacitor.getPlatform() === 'ios' ? <ServerConnection /> : (
                 <div className="space-y-4">
                   <div>
                     <label className="mb-1.5 block text-xs font-medium text-oc-text">
@@ -846,6 +849,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
                     </button>
                   </div>
                 </div>
+                )}
 
                 <div className="h-px bg-oc-border" />
 

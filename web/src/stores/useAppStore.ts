@@ -152,7 +152,10 @@ function readSidebarCollapsed(): boolean {
 function readRightPanel(): RightPanel {
   const raw = readStorage(STORAGE_RIGHT_PANEL);
   if (raw === 'outline' || raw === 'cheatsheet' || raw === 'none') return raw;
-  return 'outline';
+  // Below the md breakpoint the outline overlays the editor instead of sitting beside it.
+  return typeof window !== 'undefined' && !window.matchMedia('(min-width: 768px)').matches
+    ? 'none'
+    : 'outline';
 }
 
 function clamp(value: number, min: number, max: number): number {

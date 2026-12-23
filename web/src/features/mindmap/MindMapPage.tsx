@@ -1,3 +1,4 @@
+import { shortcutLabel } from '../../services/shortcuts';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
@@ -1373,7 +1374,7 @@ export function MindMapPage() {
                   disabled={!canUndo}
                   onClick={handleUndo}
                   className="rounded-lg p-1.5 text-oc-muted hover:bg-oc-elevated hover:text-oc-text disabled:opacity-35"
-                  title="Ctrl+Z"
+                  title={shortcutLabel('Ctrl+Z')}
                 >
                   <Undo2 className="h-4 w-4" />
                 </button>
@@ -1382,7 +1383,7 @@ export function MindMapPage() {
                   disabled={!canRedo}
                   onClick={handleRedo}
                   className="rounded-lg p-1.5 text-oc-muted hover:bg-oc-elevated hover:text-oc-text disabled:opacity-35"
-                  title="Ctrl+Y"
+                  title={shortcutLabel('Ctrl+Y')}
                 >
                   <Redo2 className="h-4 w-4" />
                 </button>
