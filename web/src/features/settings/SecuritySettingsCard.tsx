@@ -75,7 +75,7 @@ export function SecuritySettingsCard() {
     }
   };
 
-  const showDesktopPrefs = isDesktopApp() || Boolean(systemStatus?.desktopMode);
+  const showDesktopPrefs = isDesktopApp() && !navigator.platform.startsWith('Mac');
 
   return (
     <div className="space-y-4">
