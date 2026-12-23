@@ -43,10 +43,10 @@ export function LockScreen({ onUnlocked, onChangeServer }: LockScreenProps) {
   };
 
   return (
-    <div className="flex min-h-full w-full items-center justify-center bg-oc-bg p-4 text-oc-text">
+    <div className="flex h-full w-full overflow-auto bg-oc-bg p-4 text-oc-text">
       <form
         onSubmit={handleSubmit}
-        className="w-full max-w-sm rounded-2xl border border-oc-border bg-oc-rail p-7 shadow-2xl shadow-black/20"
+        className="m-auto w-full max-w-sm rounded-2xl border border-oc-border bg-oc-rail p-7 shadow-2xl shadow-black/20"
       >
         <div className="flex flex-col items-center text-center">
           <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-oc-accent text-white shadow-sm">

@@ -41,6 +41,22 @@ body,
   color: rgb(var(--oc-text));
 }
 
+/* Keep the iOS workspace clear of the notch and home indicator. */
+.native-ios #root {
+  padding: env(safe-area-inset-top) env(safe-area-inset-right)
+    env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+
+.native-ios [data-settings-modal] {
+  inset: env(safe-area-inset-top) env(safe-area-inset-right)
+    env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+
+.native-ios input,
+.native-ios textarea {
+  font-size: max(16px, 1rem);
+}
+
 .oc-mark {
   background-color: var(--oc-mark-bg);
   color: var(--oc-mark-text);

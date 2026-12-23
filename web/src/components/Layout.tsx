@@ -208,7 +208,7 @@ export function Layout({ children }: { children: ReactNode }) {
       <main className="flex-1 min-h-0 overflow-hidden">{children}</main>
 
       {/* Mobile Bottom Tab Bar */}
-      <nav className="flex shrink-0 border-t border-oc-border bg-oc-rail pb-[env(safe-area-inset-bottom)] md:hidden">
+      <nav className="flex shrink-0 border-t border-oc-border bg-oc-rail [html:not(.native-ios)_&]:pb-[env(safe-area-inset-bottom)] md:hidden">
         {NAV_ITEMS.map(({ id, labelKey, icon: Icon }) => {
           const label = messages.nav[labelKey];
           const active = activeTab === id;

@@ -176,7 +176,7 @@ export default function App() {
     <div className="flex h-full w-full flex-col overflow-hidden bg-oc-bg">
       <TitleBar />
       <div className="min-h-0 flex-1 overflow-hidden">{content}</div>
-      <GlobalContextMenu />
+      {!ios && <GlobalContextMenu />}
       {zoomHud !== null && (
         <div
           style={{ fontSize: '12px' }}
