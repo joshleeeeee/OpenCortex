@@ -163,11 +163,27 @@ body,
   background-color: rgb(var(--oc-elevated) / 0.45);
 }
 
+/* Markdown list indentation: normalized nesting + hanging indent for wrapped lines */
+.oc-cm-list-line {
+  padding-left: calc(
+    (var(--oc-cm-list-depth, 0) + 1) * var(--oc-cm-list-step, 1.5em)
+  ) !important;
+  text-indent: calc(-1 * var(--oc-cm-list-step, 1.5em));
+}
+
+/* Keep inline-block widgets (bullets, math, media) from inheriting text-indent */
+.oc-cm-list-line * {
+  text-indent: 0;
+}
+
 .oc-cm-bullet {
+  display: inline-block;
+  width: var(--oc-cm-list-step, 1.5em);
+  text-align: center;
   color: rgb(var(--oc-accent));
   font-weight: 700;
   font-size: 1.05em;
-  padding: 0 2px;
+  padding: 0;
 }
 
 /* Fenced code blocks */

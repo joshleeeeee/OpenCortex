@@ -181,4 +181,11 @@ export const curatedCodeLanguages: LanguageDescription[] = [
     extensions: ['kt', 'kts'],
     load: () => import('@codemirror/legacy-modes/mode/clike').then((m) => legacy(m.kotlin)),
   }),
+  LanguageDescription.of({
+    name: 'Protobuf',
+    alias: ['proto'],
+    extensions: ['proto'],
+    load: () =>
+      import('@codemirror/legacy-modes/mode/protobuf').then((m) => legacy(m.protobuf)),
+  }),
 ];

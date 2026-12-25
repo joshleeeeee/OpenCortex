@@ -31,6 +31,18 @@ export interface LivePreviewOptions {
 
 const VIDEO_EXT_RE = /\.(mp4|m4v|webm|mov|mkv|ogv|ogg)(\?.*)?$/i;
 
+// Width of one nesting level in the normalized Markdown list indentation.
+// Keep in sync with `.oc-cm-list-line` / `.oc-cm-bullet` em values in index.css.
+const LIST_INDENT_EM = 1.5;
+
+function leadingWhitespaceWidth(whitespace: string): number {
+  let width = 0;
+  for (const ch of whitespace) {
+    width += ch === '\t' ? 4 : 1;
+  }
+  return width;
+}
+
 // --- Temporary line highlight effect for search result navigation ---
 const setFlashLineEffect = StateEffect.define<number | null>();
 
@@ -944,6 +956,12 @@ function buildLivePreviewDecorations(
 
   let inCodeBlock = false;
   let lineNum = 1;
+  // Stack of raw indentation widths for the current list, used to normalize
+  // nested list indentation (2-space, 4-space, tabs all render consistently).
+  const listIndentStack: number[] = [];
+  const resetListIndent = () => {
+    listIndentStack.length = 0;
+  };
 
   while (lineNum <= doc.lines) {
     const line = doc.line(lineNum);
@@ -987,6 +1005,7 @@ function buildLivePreviewDecorations(
                 block: true,
               }),
             });
+            resetListIndent();
             lineNum = endLineNum + 1;
             continue;
           }
@@ -1017,6 +1036,7 @@ function buildLivePreviewDecorations(
       }
 
       inCodeBlock = !inCodeBlock;
+      resetListIndent();
       lineNum++;
       continue;
     }
@@ -1028,6 +1048,7 @@ function buildLivePreviewDecorations(
         deco: Decoration.line({ class: 'oc-cm-code-line' }),
         isLine: true,
       });
+      resetListIndent();
       lineNum++;
       continue;
     }
@@ -1046,6 +1067,7 @@ function buildLivePreviewDecorations(
               block: true,
             }),
           });
+          resetListIndent();
           lineNum++;
           continue;
         }
@@ -1081,6 +1103,7 @@ function buildLivePreviewDecorations(
                   block: true,
                 }),
               });
+              resetListIndent();
               lineNum = endLineNum + 1;
               continue;
             }
@@ -1095,6 +1118,7 @@ function buildLivePreviewDecorations(
                 isLine: true,
               });
             }
+            resetListIndent();
             lineNum = endLineNum + 1;
             continue;
           }
@@ -1130,6 +1154,7 @@ function buildLivePreviewDecorations(
               block: true,
             }),
           });
+          resetListIndent();
           lineNum = endLineNum + 1;
           continue;
         }
@@ -1147,6 +1172,7 @@ function buildLivePreviewDecorations(
           deco: Decoration.replace({ widget: new HrWidget() }),
         });
       }
+      resetListIndent();
       lineNum++;
       continue;
     }
@@ -1165,6 +1191,7 @@ function buildLivePreviewDecorations(
           }),
         });
       }
+      resetListIndent();
       lineNum++;
       continue;
     }
@@ -1206,11 +1233,63 @@ function buildLivePreviewDecorations(
       }
     }
 
-    // Interactive Task List checkboxes (- [ ] / - [x])
+    // List indentation normalization (unordered & task lists)
+    const leadingWsMatch = text.match(/^\s*/);
+    const leadingWs = leadingWsMatch ? leadingWsMatch[0] : '';
+    const leadingWsLen = leadingWs.length;
+
     const taskMatch = text.match(/^(\s*[-*+]\s+)(\[[ xX]\])(?=\s|$)/);
+    const bulletMatch = taskMatch ? null : text.match(/^(\s*)([-*+])(\s+)/);
+    const orderedMatch = text.match(/^(\s*)(\d+[.)])(\s+)/);
+
+    if (taskMatch || bulletMatch || orderedMatch) {
+      const indentWidth = leadingWhitespaceWidth(leadingWs);
+      while (
+        listIndentStack.length > 0 &&
+        listIndentStack[listIndentStack.length - 1] > indentWidth
+      ) {
+        listIndentStack.pop();
+      }
+      if (
+        listIndentStack.length === 0 ||
+        listIndentStack[listIndentStack.length - 1] < indentWidth
+      ) {
+        listIndentStack.push(indentWidth);
+      }
+    } else if (trimmed !== '' && leadingWsLen === 0) {
+      resetListIndent();
+    }
+
+    const listDepth = Math.max(0, listIndentStack.length - 1);
+    const listLineStyle = `--oc-cm-list-depth: ${listDepth}; --oc-cm-list-step: ${LIST_INDENT_EM}em;`;
+    const addListLineDecoration = (extraClass?: string) => {
+      items.push({
+        from: line.from,
+        to: line.from,
+        deco: Decoration.line({
+          class: extraClass
+            ? `oc-cm-list-line ${extraClass}`
+            : 'oc-cm-list-line',
+          attributes: { style: listLineStyle },
+        }),
+        isLine: true,
+      });
+    };
+    const hideLeadingWhitespace = () => {
+      if (leadingWsLen === 0) return;
+      items.push({
+        from: line.from,
+        to: line.from + leadingWsLen,
+        deco: Decoration.replace({}),
+      });
+    };
+
+    // Interactive Task List checkboxes (- [ ] / - [x])
     if (taskMatch) {
       const boxPos = line.from + taskMatch[1].length;
       const checked = taskMatch[2].toLowerCase() === '[x]';
+      addListLineDecoration(checked ? 'oc-cm-task-done' : undefined);
+      hideLeadingWhitespace();
       if (!isActive(boxPos, boxPos + 3)) {
         items.push({
           from: boxPos,
@@ -1220,16 +1299,8 @@ function buildLivePreviewDecorations(
           }),
         });
       }
-      if (checked) {
-        items.push({
-          from: line.from,
-          to: line.from,
-          deco: Decoration.line({ class: 'oc-cm-task-done' }),
-          isLine: true,
-        });
-      }
       // Also hide the preceding "- " marker when not editing it
-      const markerStart = line.from + (taskMatch[1].length - taskMatch[1].trimStart().length);
+      const markerStart = line.from + leadingWsLen;
       const markerEnd = boxPos;
       if (!isActive(markerStart, markerEnd)) {
         items.push({
@@ -1238,19 +1309,19 @@ function buildLivePreviewDecorations(
           deco: Decoration.replace({}),
         });
       }
-    } else {
+    } else if (bulletMatch) {
       // Unordered list bullet (- / * / + )
-      const bulletMatch = text.match(/^(\s*)([-*+])(\s+)/);
-      if (bulletMatch) {
-        const markerFrom = line.from + bulletMatch[1].length;
-        const markerTo = markerFrom + bulletMatch[2].length;
-        if (!isActive(markerFrom, markerTo + bulletMatch[3].length)) {
-          items.push({
-            from: markerFrom,
-            to: markerTo,
-            deco: Decoration.replace({ widget: new BulletWidget() }),
-          });
-        }
+      const markerFrom = line.from + leadingWsLen;
+      const markerTo = markerFrom + bulletMatch[2].length;
+      const markerEnd = markerTo + bulletMatch[3].length;
+      addListLineDecoration();
+      hideLeadingWhitespace();
+      if (!isActive(markerFrom, markerEnd)) {
+        items.push({
+          from: markerFrom,
+          to: markerEnd,
+          deco: Decoration.replace({ widget: new BulletWidget() }),
+        });
       }
     }
 
