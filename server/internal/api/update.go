@@ -1,9 +1,15 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
+	"encoding/xml"
+	"errors"
 	"fmt"
+	"html"
+	"io"
 	"net/http"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -16,6 +22,8 @@ import (
 
 const (
 	githubLatestReleaseURL = "https://api.github.com/repos/joshleeeeee/OpenCortex/releases/latest"
+	githubReleasesAtomURL  = "https://github.com/joshleeeeee/OpenCortex/releases.atom"
+	githubDownloadBaseURL  = "https://github.com/joshleeeeee/OpenCortex/releases/download"
 	updateCacheTTL         = 10 * time.Minute
 )
 
@@ -45,15 +53,21 @@ type githubAsset struct {
 }
 
 type updateChecker struct {
-	mu      sync.Mutex
-	cached  *UpdateCheckResponse
-	fetched time.Time
-	client  *http.Client
+	mu              sync.Mutex
+	cached          *UpdateCheckResponse
+	fetched         time.Time
+	client          *http.Client
+	apiURL          string
+	atomURL         string
+	downloadBaseURL string
 }
 
 func newUpdateChecker() *updateChecker {
 	return &updateChecker{
-		client: &http.Client{Timeout: 8 * time.Second},
+		client:          &http.Client{Timeout: 8 * time.Second},
+		apiURL:          githubLatestReleaseURL,
+		atomURL:         githubReleasesAtomURL,
+		downloadBaseURL: githubDownloadBaseURL,
 	}
 }
 
@@ -69,30 +83,16 @@ func (u *updateChecker) handleCheck(c *gin.Context) {
 	}
 	u.mu.Unlock()
 
-	req, err := http.NewRequestWithContext(c.Request.Context(), http.MethodGet, githubLatestReleaseURL, nil)
+	rel, err := u.fetchFromAPI(c.Request.Context())
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-		return
-	}
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("User-Agent", "OpenCortex/"+config.Version)
-
-	res, err := u.client.Do(req)
-	if err != nil {
-		c.JSON(http.StatusBadGateway, gin.H{"error": fmt.Sprintf("failed to reach GitHub: %v", err)})
-		return
-	}
-	defer res.Body.Close()
-
-	if res.StatusCode != http.StatusOK {
-		c.JSON(http.StatusBadGateway, gin.H{"error": fmt.Sprintf("GitHub API returned HTTP %d", res.StatusCode)})
-		return
-	}
-
-	var rel githubRelease
-	if err := json.NewDecoder(res.Body).Decode(&rel); err != nil {
-		c.JSON(http.StatusBadGateway, gin.H{"error": "invalid GitHub release response"})
-		return
+		fallback, fallbackErr := u.fetchFromAtom(c.Request.Context())
+		if fallbackErr != nil {
+			c.JSON(http.StatusBadGateway, gin.H{
+				"error": fmt.Sprintf("%v; release feed fallback failed: %v", err, fallbackErr),
+			})
+			return
+		}
+		rel = fallback
 	}
 
 	asset := pickBestAsset(rel.Assets, runtime.GOOS, runtime.GOARCH)
@@ -116,6 +116,192 @@ func (u *updateChecker) handleCheck(c *gin.Context) {
 	u.mu.Unlock()
 
 	c.JSON(http.StatusOK, resp)
+}
+
+func (u *updateChecker) fetchFromAPI(ctx context.Context) (*githubRelease, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.apiURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("User-Agent", "OpenCortex/"+config.Version)
+
+	res, err := u.client.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("failed to reach GitHub: %v", err)
+	}
+	defer res.Body.Close()
+
+	if res.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("GitHub API returned HTTP %d", res.StatusCode)
+	}
+
+	var rel githubRelease
+	if err := json.NewDecoder(res.Body).Decode(&rel); err != nil {
+		return nil, errors.New("invalid GitHub release response")
+	}
+	if strings.TrimSpace(rel.TagName) == "" {
+		return nil, errors.New("invalid GitHub release response")
+	}
+	return &rel, nil
+}
+
+type atomFeed struct {
+	Entries []atomEntry `xml:"entry"`
+}
+
+type atomEntry struct {
+	Title   string     `xml:"title"`
+	Links   []atomLink `xml:"link"`
+	Content string     `xml:"content"`
+}
+
+type atomLink struct {
+	Href string `xml:"href,attr"`
+	Rel  string `xml:"rel,attr"`
+}
+
+func (u *updateChecker) fetchFromAtom(ctx context.Context) (*githubRelease, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.atomURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Accept", "application/atom+xml, application/xml;q=0.9, text/xml;q=0.8")
+	req.Header.Set("User-Agent", "OpenCortex/"+config.Version)
+
+	res, err := u.client.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("failed to reach GitHub release feed: %v", err)
+	}
+	defer res.Body.Close()
+
+	if res.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("GitHub release feed returned HTTP %d", res.StatusCode)
+	}
+
+	body, err := io.ReadAll(io.LimitReader(res.Body, 4<<20))
+	if err != nil {
+		return nil, err
+	}
+	rel, err := parseAtomRelease(body, runtime.GOOS, runtime.GOARCH, u.downloadBaseURL)
+	if err != nil {
+		return nil, err
+	}
+	return rel, nil
+}
+
+func parseAtomRelease(feed []byte, goos, goarch, downloadBaseURL string) (*githubRelease, error) {
+	var parsed atomFeed
+	if err := xml.Unmarshal(feed, &parsed); err != nil {
+		return nil, fmt.Errorf("invalid GitHub release feed: %v", err)
+	}
+	if len(parsed.Entries) == 0 {
+		return nil, errors.New("GitHub release feed contained no releases")
+	}
+
+	entry := parsed.Entries[0]
+	releaseURL := ""
+	for _, link := range entry.Links {
+		if link.Rel == "alternate" || link.Rel == "" {
+			releaseURL = strings.TrimSpace(link.Href)
+			break
+		}
+	}
+	if releaseURL == "" && len(entry.Links) > 0 {
+		releaseURL = strings.TrimSpace(entry.Links[0].Href)
+	}
+
+	tag := releaseTagFromURL(releaseURL)
+	if tag == "" {
+		tag = releaseTagFromTitle(entry.Title)
+	}
+	if tag == "" {
+		return nil, errors.New("could not determine latest release tag from feed")
+	}
+	if releaseURL == "" {
+		releaseURL = fmt.Sprintf("https://github.com/joshleeeeee/OpenCortex/releases/tag/%s", tag)
+	}
+
+	rel := &githubRelease{
+		TagName: tag,
+		HTMLURL: releaseURL,
+		Body:    htmlToPlainText(entry.Content),
+	}
+	if asset := expectedReleaseAsset(tag, goos, goarch, downloadBaseURL); asset != nil {
+		rel.Assets = []githubAsset{*asset}
+	}
+	return rel, nil
+}
+
+func releaseTagFromURL(raw string) string {
+	idx := strings.Index(raw, "/releases/tag/")
+	if idx < 0 {
+		return ""
+	}
+	tag := raw[idx+len("/releases/tag/"):]
+	if end := strings.IndexAny(tag, "/?#"); end >= 0 {
+		tag = tag[:end]
+	}
+	return strings.TrimSpace(tag)
+}
+
+func releaseTagFromTitle(title string) string {
+	fields := strings.Fields(strings.TrimSpace(title))
+	if len(fields) == 0 {
+		return ""
+	}
+	last := fields[len(fields)-1]
+	if strings.HasPrefix(last, "v") || (len(last) > 0 && last[0] >= '0' && last[0] <= '9') {
+		return last
+	}
+	return ""
+}
+
+var (
+	htmlBlockTagRE = regexp.MustCompile(`(?i)</?(?:p|div|h[1-6]|li|tr|ul|ol|table|thead|tbody|blockquote|pre)[^>]*>`)
+	htmlCellTagRE  = regexp.MustCompile(`(?i)</t[dh]>`)
+	htmlBreakTagRE = regexp.MustCompile(`(?i)<br\s*/?>`)
+	htmlAnyTagRE   = regexp.MustCompile(`<[^>]+>`)
+)
+
+func htmlToPlainText(raw string) string {
+	s := htmlBreakTagRE.ReplaceAllString(raw, "\n")
+	s = htmlBlockTagRE.ReplaceAllString(s, "\n")
+	s = htmlCellTagRE.ReplaceAllString(s, "\t")
+	s = htmlAnyTagRE.ReplaceAllString(s, "")
+	s = html.UnescapeString(s)
+
+	lines := strings.Split(s, "\n")
+	out := make([]string, 0, len(lines))
+	for _, line := range lines {
+		line = strings.Join(strings.Fields(line), " ")
+		if line != "" {
+			out = append(out, line)
+		}
+	}
+	return strings.Join(out, "\n")
+}
+
+func expectedReleaseAsset(tag, goos, goarch, downloadBaseURL string) *githubAsset {
+	var name string
+	switch goos {
+	case "windows":
+		if goarch == "amd64" {
+			name = fmt.Sprintf("OpenCortex-%s-windows-setup-%s.exe", tag, goarch)
+		}
+	case "darwin":
+		name = fmt.Sprintf("OpenCortex-%s-darwin-universal.dmg", tag)
+	case "linux":
+		name = fmt.Sprintf("opencortex-%s-linux-%s", tag, goarch)
+	}
+	if name == "" {
+		return nil
+	}
+	base := strings.TrimRight(downloadBaseURL, "/")
+	return &githubAsset{
+		Name:               name,
+		BrowserDownloadURL: fmt.Sprintf("%s/%s/%s", base, tag, name),
+	}
 }
 
 func normalizeVersion(v string) string {

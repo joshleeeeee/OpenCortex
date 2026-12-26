@@ -451,7 +451,7 @@ export const en: Messages = {
     storageGcDeleted: 'Removed {count} unreferenced files ({size} freed).',
     storageGcNone: 'No unreferenced media files to clean.',
     storageGcFail: 'Failed to clean orphan media',
-    aboutTagline: 'Local-First personal productivity hub · v0.1.0 · MIT License',
+    aboutTagline: 'Local-First personal productivity hub · MIT License',
     aboutBackendLabel: 'Backend',
     aboutBackendValue: 'Go + Gin + SQLite FTS5',
     aboutFrontendLabel: 'Editor',

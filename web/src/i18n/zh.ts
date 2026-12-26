@@ -456,7 +456,7 @@ export const zh = {
     storageGcDeleted: '已清理 {count} 个未引用媒体，释放 {size}。',
     storageGcNone: '没有需要清理的未引用媒体。',
     storageGcFail: '清理媒体失败',
-    aboutTagline: '本地优先（Local-First）个人效率工作台 · v0.1.0 · MIT License',
+    aboutTagline: '本地优先（Local-First）个人效率工作台 · MIT License',
     aboutBackendLabel: '后端服务',
     aboutBackendValue: 'Go + Gin + SQLite FTS5',
     aboutFrontendLabel: '前端编辑器',
