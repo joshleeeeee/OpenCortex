@@ -189,3 +189,19 @@ export const curatedCodeLanguages: LanguageDescription[] = [
       import('@codemirror/legacy-modes/mode/protobuf').then((m) => legacy(m.protobuf)),
   }),
 ];
+
+export interface CodeLanguageOption {
+  id: string;
+  label: string;
+  aliases: string[];
+}
+
+export const codeLanguageOptions: CodeLanguageOption[] = [
+  { id: '', label: 'Plain Text', aliases: ['text', 'txt', 'plain'] },
+  { id: 'mermaid', label: 'Mermaid', aliases: ['diagram', 'flowchart'] },
+  ...curatedCodeLanguages.map((desc) => ({
+    id: (desc.extensions[0] || desc.alias[0] || desc.name).toLowerCase(),
+    label: desc.name,
+    aliases: [...desc.alias, ...desc.extensions].map((a) => a.toLowerCase()),
+  })),
+];

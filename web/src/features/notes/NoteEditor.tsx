@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { closeBrackets, closeBracketsKeymap } from '@codemirror/autocomplete';
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
-import { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
+import { foldKeymap, HighlightStyle, syntaxHighlighting } from '@codemirror/language';
 import { deleteMarkupBackward, markdown, markdownLanguage } from '@codemirror/lang-markdown';
 import { highlightSelectionMatches, openSearchPanel, search, searchKeymap } from '@codemirror/search';
 import { Compartment, EditorState, Prec } from '@codemirror/state';
@@ -15,6 +15,9 @@ import {
 } from '@codemirror/view';
 import { tags as t } from '@lezer/highlight';
 import {
+  AlignCenter,
+  AlignLeft,
+  AlignRight,
   Bold,
   BookOpen,
   CalendarDays,
@@ -23,14 +26,17 @@ import {
   ClipboardPaste,
   Code,
   Code2,
+  Columns3,
   Copy,
   Download,
+  ExternalLink,
   Eye,
   Film,
   GitBranch,
   Heading1,
   Heading2,
   Heading3,
+  Highlighter,
   ImagePlus,
   Italic,
   Link2,
@@ -43,22 +49,26 @@ import {
   Minus,
   PanelLeftClose,
   PanelLeftOpen,
+  Pencil,
   Pilcrow,
   PlusSquare,
   Quote,
   RemoveFormatting,
+  Rows3,
   Save,
   Scissors,
   Search,
+  Sparkles,
   SquareCode,
   Strikethrough,
   Table2,
   TextSelect,
+  Trash2,
   Type,
   UploadCloud,
 } from 'lucide-react';
 import { uploadAsset } from '../../services/notesApi';
-import { isDesktopApp, pickAndUploadMedia } from '../../services/desktop';
+import { isDesktopApp, openExternalUrl, pickAndUploadMedia } from '../../services/desktop';
 import { ContextMenu, type ContextMenuEntry } from '../../components/ContextMenu';
 import { ResizeHandle } from '../../components/ResizeHandle';
 import { getMessages, type ResolvedLanguage, useI18n } from '../../i18n';
@@ -74,7 +84,16 @@ import {
   createFlashLineExtension,
   createLivePreviewExtension,
   jumpToLine,
+  type LinkHoverPayload,
 } from './livePreview';
+import {
+  type ActiveTableInfo,
+  applyTableAction,
+  computeOrderedListRenumberChanges,
+  findTableAtCursor,
+  htmlToMarkdown,
+  navigateTableCell,
+} from './markdownUtils';
 import { MarkdownCheatsheet } from './MarkdownCheatsheet';
 import { extractHeadings, NoteOutline } from './NoteOutline';
 import {
@@ -122,6 +141,46 @@ function isInsideFencedCodeBlock(state: EditorState, lineNumber: number): boolea
   return inFence;
 }
 
+const MARKDOWN_WRAP_CHARS = new Set(['*', '_', '`', '~', '$', '=']);
+const URL_ONLY_RE = /^https?:\/\/[^\s<>]+$/i;
+
+function applyOrderedListRenumber(view: EditorView, anchorLine: number): void {
+  const renumberChanges = computeOrderedListRenumberChanges(view.state.doc, anchorLine);
+  if (renumberChanges.length === 0) return;
+  const main = view.state.selection.main;
+  const changeSet = view.state.changes(renumberChanges);
+  view.dispatch({
+    changes: changeSet,
+    selection: {
+      anchor: changeSet.mapPos(main.anchor, 1),
+      head: changeSet.mapPos(main.head, 1),
+    },
+  });
+}
+
+function outdentOrClearEmptyListLine(view: EditorView, lineFrom: number, lineTo: number, text: string): void {
+  if (text.startsWith('\t')) {
+    view.dispatch({
+      changes: { from: lineFrom, to: lineFrom + 1, insert: '' },
+      selection: { anchor: lineTo - 1 },
+    });
+    return;
+  }
+  const leadingSpaces = text.match(/^ {1,2}/);
+  if (leadingSpaces) {
+    const removeLen = leadingSpaces[0].length;
+    view.dispatch({
+      changes: { from: lineFrom, to: lineFrom + removeLen, insert: '' },
+      selection: { anchor: lineTo - removeLen },
+    });
+    return;
+  }
+  view.dispatch({
+    changes: { from: lineFrom, to: lineTo, insert: '' },
+    selection: { anchor: lineFrom },
+  });
+}
+
 function continueMarkdownListOnEnter(view: EditorView): boolean {
   const main = view.state.selection.main;
   if (!main.empty) return false;
@@ -140,10 +199,7 @@ function continueMarkdownListOnEnter(view: EditorView): boolean {
     const prefixEnd = taskMatch[1].length + 3 + taskMatch[2].length;
     if (main.from - line.from < prefixEnd) return false;
     if (taskMatch[3].trim() === '' && textAfterCursor.trim() === '') {
-      view.dispatch({
-        changes: { from: line.from, to: line.to, insert: '' },
-        selection: { anchor: line.from },
-      });
+      outdentOrClearEmptyListLine(view, line.from, line.to, line.text);
       return true;
     }
     const nextPrefix = `\n${taskMatch[1]}[ ] `;
@@ -161,10 +217,8 @@ function continueMarkdownListOnEnter(view: EditorView): boolean {
       orderedMatch[1].length + orderedMatch[2].length + orderedMatch[3].length;
     if (main.from - line.from < prefixEnd) return false;
     if (orderedMatch[4].trim() === '' && textAfterCursor.trim() === '') {
-      view.dispatch({
-        changes: { from: line.from, to: line.to, insert: '' },
-        selection: { anchor: line.from },
-      });
+      outdentOrClearEmptyListLine(view, line.from, line.to, line.text);
+      applyOrderedListRenumber(view, line.number);
       return true;
     }
     const nextNum = parseInt(orderedMatch[2], 10) + 1;
@@ -173,6 +227,7 @@ function continueMarkdownListOnEnter(view: EditorView): boolean {
       changes: { from: main.from, to: main.to, insert: nextPrefix },
       selection: { anchor: main.from + nextPrefix.length },
     });
+    applyOrderedListRenumber(view, line.number + 1);
     return true;
   }
 
@@ -182,10 +237,7 @@ function continueMarkdownListOnEnter(view: EditorView): boolean {
     const prefixEnd = bulletMatch[1].length;
     if (main.from - line.from < prefixEnd) return false;
     if (bulletMatch[2].trim() === '' && textAfterCursor.trim() === '') {
-      view.dispatch({
-        changes: { from: line.from, to: line.to, insert: '' },
-        selection: { anchor: line.from },
-      });
+      outdentOrClearEmptyListLine(view, line.from, line.to, line.text);
       return true;
     }
     const nextPrefix = `\n${bulletMatch[1]}`;
@@ -212,6 +264,92 @@ function continueMarkdownListOnEnter(view: EditorView): boolean {
     view.dispatch({
       changes: { from: main.from, to: main.to, insert: nextPrefix },
       selection: { anchor: main.from + nextPrefix.length },
+    });
+    return true;
+  }
+
+  return false;
+}
+
+function adjustMarkdownListIndent(view: EditorView, direction: 'indent' | 'outdent'): boolean {
+  const { state } = view;
+  const main = state.selection.main;
+  const startLine = state.doc.lineAt(main.from);
+  const endLine = state.doc.lineAt(main.to);
+
+  if (isInsideFencedCodeBlock(state, startLine.number)) {
+    return false;
+  }
+
+  const listRe = /^\s*(?:[-*+]\s+|\d+\.\s+)/;
+  let hasListLine = false;
+  for (let ln = startLine.number; ln <= endLine.number; ln++) {
+    const text = state.doc.line(ln).text;
+    if (text.trim() === '') continue;
+    if (!listRe.test(text)) {
+      return false;
+    }
+    hasListLine = true;
+  }
+  if (!hasListLine) return false;
+
+  const changes: { from: number; to: number; insert: string }[] = [];
+  for (let ln = startLine.number; ln <= endLine.number; ln++) {
+    const line = state.doc.line(ln);
+    if (line.text.trim() === '') continue;
+    if (direction === 'indent') {
+      changes.push({ from: line.from, to: line.from, insert: '  ' });
+    } else if (line.text.startsWith('\t')) {
+      changes.push({ from: line.from, to: line.from + 1, insert: '' });
+    } else {
+      const spaces = line.text.match(/^ {1,2}/);
+      if (spaces) {
+        changes.push({ from: line.from, to: line.from + spaces[0].length, insert: '' });
+      }
+    }
+  }
+
+  if (changes.length === 0) return true;
+  const changeSet = state.changes(changes);
+  view.dispatch({
+    changes: changeSet,
+    selection: {
+      anchor: changeSet.mapPos(main.anchor, 1),
+      head: changeSet.mapPos(main.head, 1),
+    },
+  });
+  applyOrderedListRenumber(view, startLine.number);
+  return true;
+}
+
+function toggleTaskCheckboxOnCurrentLine(view: EditorView): boolean {
+  const { state } = view;
+  const main = state.selection.main;
+  const line = state.doc.lineAt(main.head);
+  if (isInsideFencedCodeBlock(state, line.number)) {
+    return false;
+  }
+
+  const taskMatch = line.text.match(/^(\s*[-*+]\s+)\[([ xX])\](\s+)/);
+  if (taskMatch) {
+    const markPos = line.from + taskMatch[1].length + 1;
+    const nextMark = taskMatch[2] === ' ' ? 'x' : ' ';
+    view.dispatch({
+      changes: { from: markPos, to: markPos + 1, insert: nextMark },
+    });
+    return true;
+  }
+
+  const bulletMatch = line.text.match(/^(\s*[-*+]\s+)(.*)$/);
+  if (bulletMatch) {
+    const insertPos = line.from + bulletMatch[1].length;
+    const changes = state.changes({ from: insertPos, to: insertPos, insert: '[ ] ' });
+    view.dispatch({
+      changes,
+      selection: {
+        anchor: changes.mapPos(main.anchor, 1),
+        head: changes.mapPos(main.head, 1),
+      },
     });
     return true;
   }
@@ -325,7 +463,8 @@ function buildLayoutExtension(
   fontSize: EditorFontSize,
   lang: ResolvedLanguage,
   presetId: ThemePresetId,
-  onOpenImage: (url: string, alt: string) => void
+  onOpenImage: (url: string, alt: string) => void,
+  onLinkHover: (payload: LinkHoverPayload | null) => void
 ) {
   const maxWidth = maxWidthFor(width, mode);
 
@@ -338,7 +477,8 @@ function buildLayoutExtension(
           fontSize: `${Math.max(13, fontSize - 1) / 16}rem`,
           lineHeight: '1.65',
           overflow: 'auto',
-          padding: '16px 0 96px 0',
+          cursor: 'text',
+          padding: '16px 0 35vh 0',
         },
         '.cm-content': {
           maxWidth,
@@ -349,6 +489,7 @@ function buildLayoutExtension(
             'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace',
           fontSize: '0.75rem',
           paddingRight: '4px',
+          cursor: 'default',
         },
         '.cm-lineNumbers .cm-gutterElement': {
           padding: '0 10px 0 14px',
@@ -369,7 +510,8 @@ function buildLayoutExtension(
           'ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif',
         lineHeight: '1.75',
         overflow: 'auto',
-        padding: '24px 0 96px 0',
+        cursor: mode === 'reading' ? 'default' : 'text',
+        padding: '24px 0 35vh 0',
       },
       '.cm-content': {
         maxWidth,
@@ -384,7 +526,13 @@ function buildLayoutExtension(
           EditorView.editorAttributes.of({ class: 'oc-cm-reading' }),
         ]
       : []),
-    createLivePreviewExtension({ onOpenImage, lang, presetId, readOnly: mode === 'reading' }),
+    createLivePreviewExtension({
+      onOpenImage,
+      onLinkHover,
+      lang,
+      presetId,
+      readOnly: mode === 'reading',
+    }),
   ];
 }
 
@@ -434,6 +582,13 @@ export function NoteEditor({
   const [stats, setStats] = useState<DocStats>(() => computeDocStats(content));
   const [docText, setDocText] = useState(content);
   const [activeLine, setActiveLine] = useState(1);
+  const [cursorPos, setCursorPos] = useState({ line: 1, col: 1 });
+  const [scrollProgress, setScrollProgress] = useState(0);
+  const [activeTable, setActiveTable] = useState<ActiveTableInfo | null>(null);
+  const [linkPopover, setLinkPopover] = useState<LinkHoverPayload | null>(null);
+  const [copiedLinkUrl, setCopiedLinkUrl] = useState(false);
+  const linkPopoverTimerRef = useRef<number | null>(null);
+  const forcePlainPasteRef = useRef(false);
   const [slashMenu, setSlashMenu] = useState<SlashMenuState | null>(null);
   const [copiedAll, setCopiedAll] = useState(false);
   const [isRenamingTitle, setIsRenamingTitle] = useState(false);
@@ -474,6 +629,24 @@ export function NoteEditor({
 
   onSaveRef.current = onSave;
   onOpenImageRef.current = onOpenImage;
+
+  const handleLinkHover = (payload: LinkHoverPayload | null) => {
+    if (linkPopoverTimerRef.current !== null) {
+      window.clearTimeout(linkPopoverTimerRef.current);
+      linkPopoverTimerRef.current = null;
+    }
+    if (payload) {
+      setCopiedLinkUrl(false);
+      setLinkPopover(payload);
+    } else {
+      linkPopoverTimerRef.current = window.setTimeout(() => {
+        setLinkPopover(null);
+        linkPopoverTimerRef.current = null;
+      }, 180);
+    }
+  };
+  const handleLinkHoverRef = useRef(handleLinkHover);
+  handleLinkHoverRef.current = handleLinkHover;
 
   const closeSlashMenu = () => {
     slashMenuRef.current = null;
@@ -762,6 +935,7 @@ export function NoteEditor({
       .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
       .replace(/\*\*([^*]+)\*\*/g, '$1')
       .replace(/__([^_]+)__/g, '$1')
+      .replace(/==([^=\n]+)==/g, '$1')
       .replace(/~~([^~]+)~~/g, '$1')
       .replace(/`([^`]+)`/g, '$1')
       .replace(/(?<!\*)\*([^*\s][^*]*?)\*(?!\*)/g, '$1')
@@ -1077,12 +1251,21 @@ export function NoteEditor({
             id: 'fmt-strike',
             label: cm.strikethrough,
             icon: Strikethrough,
+            shortcut: 'Ctrl+Shift+X',
             onSelect: () => view && toggleInlineMarker(view, '~~'),
+          },
+          {
+            id: 'fmt-highlight',
+            label: cm.highlight,
+            icon: Highlighter,
+            shortcut: 'Ctrl+Shift+H',
+            onSelect: () => view && toggleInlineMarker(view, '=='),
           },
           {
             id: 'fmt-link',
             label: cm.link,
             icon: Link2,
+            shortcut: 'Ctrl+Shift+K',
             onSelect: () => view && wrapAsLink(view),
           },
           { type: 'separator', id: 'sep-fmt' },
@@ -1341,7 +1524,8 @@ export function NoteEditor({
               store.editorFontSize,
               store.resolvedLanguage,
               store.activePresetId,
-              (url, alt) => onOpenImageRef.current(url, alt)
+              (url, alt) => onOpenImageRef.current(url, alt),
+              (payload) => handleLinkHoverRef.current(payload)
             )
           ),
           Prec.highest(
@@ -1434,33 +1618,116 @@ export function NoteEditor({
               },
             },
             {
+              key: 'Mod-Shift-x',
+              run: (view) => {
+                toggleInlineMarker(view, '~~');
+                return true;
+              },
+            },
+            {
+              key: 'Mod-Shift-h',
+              run: (view) => {
+                toggleInlineMarker(view, '==');
+                return true;
+              },
+            },
+            {
+              key: 'Mod-Shift-k',
+              run: (view) => {
+                wrapAsLink(view);
+                return true;
+              },
+            },
+            {
+              key: 'Mod-Shift-v',
+              run: (view) => {
+                if (view.state.readOnly) return false;
+                if (navigator.clipboard?.readText) {
+                  void navigator.clipboard
+                    .readText()
+                    .then((plain) => {
+                      if (!plain) return;
+                      const { from, to } = view.state.selection.main;
+                      view.dispatch({
+                        changes: { from, to, insert: plain },
+                        selection: { anchor: from + plain.length },
+                      });
+                    })
+                    .catch(() => undefined);
+                  return true;
+                }
+                forcePlainPasteRef.current = true;
+                window.setTimeout(() => {
+                  forcePlainPasteRef.current = false;
+                }, 250);
+                return false;
+              },
+            },
+            {
+              key: 'Mod-Enter',
+              run: toggleTaskCheckboxOnCurrentLine,
+            },
+            {
               key: 'Enter',
               run: continueMarkdownListOnEnter,
+            },
+            {
+              key: 'Tab',
+              run: (view) =>
+                navigateTableCell(view, 'next') || adjustMarkdownListIndent(view, 'indent'),
+            },
+            {
+              key: 'Shift-Tab',
+              run: (view) =>
+                navigateTableCell(view, 'prev') || adjustMarkdownListIndent(view, 'outdent'),
             },
             {
               key: 'Backspace',
               run: deleteMarkupBackward,
             },
             indentWithTab,
+            ...foldKeymap,
             ...closeBracketsKeymap,
             ...searchKeymap,
             ...defaultKeymap,
             ...historyKeymap,
           ]),
+          EditorView.inputHandler.of((view, from, to, text) => {
+            if (from >= to || view.state.readOnly || !MARKDOWN_WRAP_CHARS.has(text)) {
+              return false;
+            }
+            const startLine = view.state.doc.lineAt(from);
+            if (isInsideFencedCodeBlock(view.state, startLine.number)) {
+              return false;
+            }
+            const selected = view.state.sliceDoc(from, to);
+            view.dispatch({
+              changes: { from, to, insert: `${text}${selected}${text}` },
+              selection: { anchor: from + 1, head: to + 1 },
+            });
+            return true;
+          }),
           EditorView.updateListener.of((update) => {
             if (update.docChanged && !isResettingDocRef.current) {
               handleDocChange(update.state.doc.toString());
             }
-            if (update.selectionSet) {
-              const lineNum = update.state.doc.lineAt(update.state.selection.main.head).number;
-              setActiveLine(lineNum);
+            if (update.selectionSet || update.docChanged) {
+              const head = update.state.selection.main.head;
+              const line = update.state.doc.lineAt(head);
+              if (update.selectionSet) {
+                setActiveLine(line.number);
+              }
+              setCursorPos({ line: line.number, col: head - line.from + 1 });
+              setActiveTable(
+                update.state.readOnly ? null : findTableAtCursor(update.state)
+              );
             }
             if (update.docChanged || update.selectionSet) {
               syncSlashMenu(update.view);
             }
           }),
           EditorView.domEventHandlers({
-            paste(event) {
+            paste(event, view) {
               const items = Array.from(event.clipboardData?.items ?? []);
               const files: File[] = [];
               for (const item of items) {
@@ -1475,6 +1742,45 @@ export function NoteEditor({
                 event.preventDefault();
                 void insertMediaFiles(files);
                 return true;
+              }
+              // Smart paste (URL auto-link & rich HTML -> Markdown), skipped on Ctrl+Shift+V
+              const plainOnly = forcePlainPasteRef.current;
+              forcePlainPasteRef.current = false;
+              if (!view.state.readOnly && !plainOnly) {
+                const main = view.state.selection.main;
+                const plainText = event.clipboardData?.getData('text/plain') ?? '';
+                if (!main.empty) {
+                  const trimmedUrl = plainText.trim();
+                  if (URL_ONLY_RE.test(trimmedUrl)) {
+                    const selected = view.state.sliceDoc(main.from, main.to);
+                    if (
+                      selected.trim() !== '' &&
+                      !selected.includes('\n') &&
+                      !URL_ONLY_RE.test(selected.trim())
+                    ) {
+                      event.preventDefault();
+                      const linked = `[${selected}](${trimmedUrl})`;
+                      view.dispatch({
+                        changes: { from: main.from, to: main.to, insert: linked },
+                        selection: { anchor: main.from + linked.length },
+                      });
+                      return true;
+                    }
+                  }
+                }
+                const html = event.clipboardData?.getData('text/html') ?? '';
+                const startLine = view.state.doc.lineAt(main.from);
+                if (html && !isInsideFencedCodeBlock(view.state, startLine.number)) {
+                  const md = htmlToMarkdown(html);
+                  if (md) {
+                    event.preventDefault();
+                    view.dispatch({
+                      changes: { from: main.from, to: main.to, insert: md },
+                      selection: { anchor: main.from + md.length },
+                    });
+                    return true;
+                  }
+                }
               }
               return false;
             },
@@ -1505,6 +1811,10 @@ export function NoteEditor({
       if (slashMenuRef.current) {
         closeSlashMenu();
       }
+      setLinkPopover(null);
+      const sd = view.scrollDOM;
+      const maxScroll = sd.scrollHeight - sd.clientHeight;
+      setScrollProgress(maxScroll > 20 ? Math.min(1, Math.max(0, sd.scrollTop / maxScroll)) : 0);
       if (performance.now() < ignoreScrollUntilRef.current) {
         return;
       }
@@ -1524,11 +1834,68 @@ export function NoteEditor({
     };
     view.scrollDOM.addEventListener('scroll', onScroll, { passive: true });
 
+    // Click in empty whitespace (below last line, above first line, or side margins)
+    // to focus the editor and place the cursor naturally.
+    const onScrollerMouseDown = (e: MouseEvent) => {
+      if (e.button !== 0 || view.state.readOnly) return;
+
+      const scrollDOM = view.scrollDOM;
+      const scrollRect = scrollDOM.getBoundingClientRect();
+      // Ignore clicks on scrollbars
+      if (
+        e.clientX >= scrollRect.left + scrollDOM.clientWidth ||
+        e.clientY >= scrollRect.top + scrollDOM.clientHeight
+      ) {
+        return;
+      }
+
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('.cm-gutters, .cm-panels')) {
+        return;
+      }
+
+      const docLen = view.state.doc.length;
+      const contentRect = view.contentDOM.getBoundingClientRect();
+      const lastCoords = view.coordsAtPos(docLen);
+      const firstCoords = view.coordsAtPos(0);
+      const lastBottom = lastCoords?.bottom ?? contentRect.bottom;
+      const firstTop = firstCoords?.top ?? contentRect.top;
+
+      const isOutsideContent = !target || target === scrollDOM || !view.contentDOM.contains(target);
+      const isBelowContent = target === view.contentDOM && e.clientY > lastBottom;
+
+      if (!isOutsideContent && !isBelowContent) {
+        return;
+      }
+
+      let pos: number;
+      if (e.clientY >= lastBottom) {
+        pos = docLen;
+      } else if (e.clientY <= firstTop) {
+        pos = 0;
+      } else {
+        const clampedX =
+          e.clientX < contentRect.left
+            ? contentRect.left + 4
+            : Math.max(contentRect.left + 4, contentRect.right - 4);
+        pos = view.posAtCoords({ x: clampedX, y: e.clientY }) ?? docLen;
+      }
+
+      e.preventDefault();
+      const main = view.state.selection.main;
+      view.dispatch({
+        selection: e.shiftKey ? { anchor: main.anchor, head: pos } : { anchor: pos },
+      });
+      view.focus();
+    };
+    view.scrollDOM.addEventListener('mousedown', onScrollerMouseDown);
+
     return () => {
       if (scrollRaf !== null) {
         cancelAnimationFrame(scrollRaf);
       }
       view.scrollDOM.removeEventListener('scroll', onScroll);
+      view.scrollDOM.removeEventListener('mousedown', onScrollerMouseDown);
       if (debounceTimerRef.current !== null) {
         window.clearTimeout(debounceTimerRef.current);
       }
@@ -1567,6 +1934,10 @@ export function NoteEditor({
     setStats(computeDocStats(content));
     setDocText(content);
     setActiveLine(1);
+    setCursorPos({ line: 1, col: 1 });
+    setScrollProgress(0);
+    setActiveTable(null);
+    setLinkPopover(null);
     setIsRenamingTitle(false);
     closeSlashMenu();
 
@@ -1610,7 +1981,8 @@ export function NoteEditor({
             editorFontSize,
             resolvedLanguage,
             activePresetId,
-            (url, alt) => onOpenImageRef.current(url, alt)
+            (url, alt) => onOpenImageRef.current(url, alt),
+            (payload) => handleLinkHoverRef.current(payload)
           )
         ),
         localeCompartmentRef.current.reconfigure([
@@ -2006,6 +2378,14 @@ export function NoteEditor({
         >
           <Code className="h-3.5 w-3.5" />
         </button>
+        <button
+          type="button"
+          onClick={() => viewRef.current && toggleInlineMarker(viewRef.current, '==')}
+          className="rounded px-2 py-1 hover:bg-oc-elevated hover:text-oc-text"
+          title={messages.editor.toolbarHighlightTitle}
+        >
+          <Highlighter className="h-3.5 w-3.5" />
+        </button>
         <div className="mx-1 h-3.5 w-px bg-oc-border" />
         <button
           type="button"
@@ -2108,13 +2488,121 @@ export function NoteEditor({
         </div>
       )}
 
+      {/* Top Thin Reading Progress Bar */}
+      <div className="relative h-[2px] w-full shrink-0 bg-transparent">
+        {scrollProgress > 0 && (
+          <div
+            className="h-full bg-oc-accent transition-[width] duration-75"
+            style={{ width: `${Math.round(scrollProgress * 1000) / 10}%` }}
+          />
+        )}
+      </div>
+
       {/* CodeMirror 6 Mount Point + Resizable Right Panel (Outline or Cheatsheet) */}
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
-        <div
-          ref={hostRef}
-          onContextMenu={handleEditorContextMenu}
-          className="min-h-0 min-w-0 flex-1 overflow-hidden"
-        />
+        <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+          {activeTable && editorMode !== 'reading' && (
+            <div
+              className="z-20 flex shrink-0 flex-wrap items-center justify-center gap-1 border-b border-oc-border bg-oc-elevated/95 px-2 py-1 text-[11px] text-oc-muted backdrop-blur"
+              onMouseDown={(e) => e.preventDefault()}
+            >
+              <span className="mr-1 font-medium text-oc-text/80">
+                {messages.editor.tableBarLabel}
+              </span>
+              <button
+                type="button"
+                onClick={() => viewRef.current && applyTableAction(viewRef.current, 'add-row')}
+                className="flex items-center gap-1 rounded px-1.5 py-0.5 hover:bg-oc-bg hover:text-oc-text"
+                title={messages.editor.tableAddRow}
+              >
+                <Rows3 className="h-3 w-3" />
+                <span>{messages.editor.tableAddRow}</span>
+              </button>
+              <button
+                type="button"
+                disabled={activeTable.currentRow < 2}
+                onClick={() => viewRef.current && applyTableAction(viewRef.current, 'delete-row')}
+                className="flex items-center gap-1 rounded px-1.5 py-0.5 hover:bg-oc-bg hover:text-rose-500 disabled:opacity-40"
+                title={messages.editor.tableDeleteRow}
+              >
+                <Trash2 className="h-3 w-3" />
+                <span>{messages.editor.tableDeleteRow}</span>
+              </button>
+              <div className="mx-0.5 h-3 w-px bg-oc-border" />
+              <button
+                type="button"
+                onClick={() => viewRef.current && applyTableAction(viewRef.current, 'add-col')}
+                className="flex items-center gap-1 rounded px-1.5 py-0.5 hover:bg-oc-bg hover:text-oc-text"
+                title={messages.editor.tableAddCol}
+              >
+                <Columns3 className="h-3 w-3" />
+                <span>{messages.editor.tableAddCol}</span>
+              </button>
+              <button
+                type="button"
+                disabled={activeTable.headers.length <= 1}
+                onClick={() => viewRef.current && applyTableAction(viewRef.current, 'delete-col')}
+                className="flex items-center gap-1 rounded px-1.5 py-0.5 hover:bg-oc-bg hover:text-rose-500 disabled:opacity-40"
+                title={messages.editor.tableDeleteCol}
+              >
+                <Trash2 className="h-3 w-3" />
+                <span>{messages.editor.tableDeleteCol}</span>
+              </button>
+              <div className="mx-0.5 h-3 w-px bg-oc-border" />
+              <button
+                type="button"
+                onClick={() => viewRef.current && applyTableAction(viewRef.current, 'align-left')}
+                className={`rounded p-1 hover:bg-oc-bg hover:text-oc-text ${
+                  activeTable.aligns[activeTable.currentCol] === 'left'
+                    ? 'bg-oc-accent/15 text-oc-accent'
+                    : ''
+                }`}
+                title={messages.editor.tableAlignLeft}
+              >
+                <AlignLeft className="h-3 w-3" />
+              </button>
+              <button
+                type="button"
+                onClick={() => viewRef.current && applyTableAction(viewRef.current, 'align-center')}
+                className={`rounded p-1 hover:bg-oc-bg hover:text-oc-text ${
+                  activeTable.aligns[activeTable.currentCol] === 'center'
+                    ? 'bg-oc-accent/15 text-oc-accent'
+                    : ''
+                }`}
+                title={messages.editor.tableAlignCenter}
+              >
+                <AlignCenter className="h-3 w-3" />
+              </button>
+              <button
+                type="button"
+                onClick={() => viewRef.current && applyTableAction(viewRef.current, 'align-right')}
+                className={`rounded p-1 hover:bg-oc-bg hover:text-oc-text ${
+                  activeTable.aligns[activeTable.currentCol] === 'right'
+                    ? 'bg-oc-accent/15 text-oc-accent'
+                    : ''
+                }`}
+                title={messages.editor.tableAlignRight}
+              >
+                <AlignRight className="h-3 w-3" />
+              </button>
+              <div className="mx-0.5 h-3 w-px bg-oc-border" />
+              <button
+                type="button"
+                onClick={() => viewRef.current && applyTableAction(viewRef.current, 'format')}
+                className="flex items-center gap-1 rounded px-1.5 py-0.5 hover:bg-oc-bg hover:text-oc-accent"
+                title={messages.editor.tableFormat}
+              >
+                <Sparkles className="h-3 w-3" />
+                <span>{messages.editor.tableFormat}</span>
+              </button>
+            </div>
+          )}
+          <div
+            ref={hostRef}
+            onContextMenu={handleEditorContextMenu}
+            className="min-h-0 min-w-0 flex-1 overflow-hidden"
+          />
+        </div>
         {rightPanel !== 'none' && (
           <ResizeHandle
             direction="right"
@@ -2163,6 +2651,11 @@ export function NoteEditor({
           <span>{fmt(messages.editor.footerWords, { count: stats.words })}</span>
           <span>{fmt(messages.editor.footerChars, { count: stats.chars })}</span>
           <span>{fmt(messages.editor.footerLines, { count: stats.lines })}</span>
+          {editorMode !== 'reading' && (
+            <span className="text-oc-text/75">
+              {fmt(messages.editor.footerCursor, { line: cursorPos.line, col: cursorPos.col })}
+            </span>
+          )}
         </div>
         <div className="hidden truncate text-oc-muted/80 lg:block">
           {messages.editor.footerHint}
@@ -2186,6 +2679,84 @@ export function NoteEditor({
           }}
           onSelect={executeSlashCommand}
         />
+      )}
+
+      {/* Link Hover Popover (Open / Edit / Copy) */}
+      {linkPopover && (
+        <div
+          onMouseEnter={() => {
+            if (linkPopoverTimerRef.current !== null) {
+              window.clearTimeout(linkPopoverTimerRef.current);
+              linkPopoverTimerRef.current = null;
+            }
+          }}
+          onMouseLeave={() => handleLinkHover(null)}
+          onMouseDown={(e) => e.preventDefault()}
+          style={{
+            left: Math.min(
+              Math.max(12, linkPopover.rect.left),
+              typeof window !== 'undefined' ? window.innerWidth - 320 : linkPopover.rect.left
+            ),
+            top:
+              linkPopover.rect.top > 56
+                ? linkPopover.rect.top - 38
+                : linkPopover.rect.bottom + 6,
+          }}
+          className="fixed z-50 flex max-w-[310px] items-center gap-1 rounded-lg border border-oc-border bg-oc-bg/95 px-2 py-1 text-xs shadow-lg backdrop-blur"
+        >
+          <span
+            className="min-w-0 flex-1 truncate text-[11px] text-oc-muted"
+            title={linkPopover.url}
+          >
+            {linkPopover.url}
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              void openExternalUrl(linkPopover.url);
+              setLinkPopover(null);
+            }}
+            className="flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-oc-accent hover:bg-oc-elevated"
+            title={messages.livePreview.linkOpen}
+          >
+            <ExternalLink className="h-3 w-3" />
+            <span>{messages.livePreview.linkOpen}</span>
+          </button>
+          {editorMode !== 'reading' && (
+            <button
+              type="button"
+              onClick={() => {
+                const view = viewRef.current;
+                if (view) {
+                  view.dispatch({ selection: { anchor: linkPopover.from } });
+                  view.focus();
+                }
+                setLinkPopover(null);
+              }}
+              className="flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-oc-text hover:bg-oc-elevated"
+              title={messages.livePreview.linkEdit}
+            >
+              <Pencil className="h-3 w-3" />
+              <span>{messages.livePreview.linkEdit}</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              void navigator.clipboard?.writeText(linkPopover.url).catch(() => undefined);
+              setCopiedLinkUrl(true);
+              window.setTimeout(() => setCopiedLinkUrl(false), 1200);
+            }}
+            className="flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-oc-muted hover:bg-oc-elevated hover:text-oc-text"
+            title={messages.livePreview.linkCopy}
+          >
+            {copiedLinkUrl ? (
+              <Check className="h-3 w-3 text-oc-accent" />
+            ) : (
+              <Copy className="h-3 w-3" />
+            )}
+          </button>
+        </div>
       )}
 
       {/* Custom Editor Context Menu */}

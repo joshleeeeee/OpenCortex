@@ -215,6 +215,73 @@ func (a *App) OpenExternalURL(rawURL string) {
 	runtime.BrowserOpenURL(a.ctx, parsed.String())
 }
 
+// RevealInFileExplorer opens the OS file manager (Windows Explorer / macOS Finder / Linux xdg-open)
+// at the given Vault-relative path. Files are highlighted in their parent folder; folders are opened directly.
+func (a *App) RevealInFileExplorer(scope string, relPath string) error {
+	vaultDir := strings.TrimSpace(a.srv.VaultDir())
+	if vaultDir == "" {
+		return errors.New("vault directory not configured")
+	}
+
+	var baseDir string
+	switch strings.TrimSpace(scope) {
+	case "":
+		baseDir = vaultDir
+	case "notes", "mindmaps":
+		baseDir = filepath.Join(vaultDir, scope)
+	default:
+		return errors.New("invalid vault scope")
+	}
+
+	absBase, err := filepath.Abs(baseDir)
+	if err != nil {
+		return err
+	}
+
+	trimmed := strings.TrimSpace(relPath)
+	targetPath := absBase
+	if trimmed != "" && trimmed != "." {
+		targetPath = filepath.Join(absBase, filepath.FromSlash(trimmed))
+	}
+
+	absTarget, err := filepath.Abs(targetPath)
+	if err != nil {
+		return err
+	}
+	rel, err := filepath.Rel(absBase, absTarget)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return errors.New("invalid path: outside vault")
+	}
+
+	info, err := os.Stat(absTarget)
+	if err != nil {
+		return err
+	}
+
+	var cmd *exec.Cmd
+	switch goruntime.GOOS {
+	case "windows":
+		if info.IsDir() {
+			cmd = exec.Command("explorer", absTarget)
+		} else {
+			cmd = exec.Command("explorer", "/select,", absTarget)
+		}
+	case "darwin":
+		if info.IsDir() {
+			cmd = exec.Command("open", absTarget)
+		} else {
+			cmd = exec.Command("open", "-R", absTarget)
+		}
+	default:
+		if info.IsDir() {
+			cmd = exec.Command("xdg-open", absTarget)
+		} else {
+			cmd = exec.Command("xdg-open", filepath.Dir(absTarget))
+		}
+	}
+	return cmd.Start()
+}
+
 // DownloadAndInstallUpdate downloads an official GitHub release installer and launches it.
 func (a *App) DownloadAndInstallUpdate(rawURL string, filename string) error {
 	parsed, err := url.Parse(rawURL)

@@ -6,6 +6,7 @@ import {
   Clock,
   Copy,
   Download,
+  ExternalLink,
   FilePlus,
   FileText,
   Folder,
@@ -20,6 +21,7 @@ import {
   X,
 } from 'lucide-react';
 import { ContextMenu, type ContextMenuEntry } from '../../components/ContextMenu';
+import { isDesktopApp, revealInFileExplorer } from '../../services/desktop';
 import type { NoteTreeNode, TreeSortMode } from '../../services/notesApi';
 import { useI18n } from '../../i18n';
 
@@ -268,12 +270,23 @@ export function FileTree({
           onSelect: onRefresh,
         });
       }
+      if (isDesktopApp()) {
+        entries.push(
+          { type: 'separator', id: 'blank-sep-3' },
+          {
+            id: 'blank-reveal',
+            label: cm.revealInExplorer,
+            icon: ExternalLink,
+            onSelect: () => void revealInFileExplorer('notes', '').catch(() => undefined),
+          }
+        );
+      }
       return entries;
     }
 
     if (target.type === 'folder') {
       const isExp = expanded.has(target.path);
-      return [
+      const folderEntries: ContextMenuEntry[] = [
         {
           id: 'folder-new-note',
           label: cm.newNote,
@@ -311,6 +324,16 @@ export function FileTree({
           icon: Link2,
           onSelect: () => copyPathToClipboard(target.path),
         },
+      ];
+      if (isDesktopApp()) {
+        folderEntries.push({
+          id: 'folder-reveal',
+          label: cm.revealInExplorer,
+          icon: ExternalLink,
+          onSelect: () => void revealInFileExplorer('notes', target.path).catch(() => undefined),
+        });
+      }
+      folderEntries.push(
         { type: 'separator', id: 'folder-sep-2' },
         {
           id: 'folder-delete',
@@ -318,8 +341,9 @@ export function FileTree({
           icon: Trash2,
           danger: true,
           onSelect: () => setDeleteTarget(target),
-        },
-      ];
+        }
+      );
+      return folderEntries;
     }
 
     // File node
@@ -360,6 +384,14 @@ export function FileTree({
         onSelect: () => copyPathToClipboard(target.path),
       }
     );
+    if (isDesktopApp()) {
+      fileEntries.push({
+        id: 'file-reveal',
+        label: cm.revealInExplorer,
+        icon: ExternalLink,
+        onSelect: () => void revealInFileExplorer('notes', target.path).catch(() => undefined),
+      });
+    }
     if (onExportFile) {
       fileEntries.push({
         id: 'file-export',

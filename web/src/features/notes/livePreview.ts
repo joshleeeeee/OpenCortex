@@ -1,4 +1,13 @@
 import {
+  codeFolding,
+  foldEffect,
+  foldGutter,
+  foldService,
+  foldable,
+  foldedRanges,
+  unfoldEffect,
+} from '@codemirror/language';
+import {
   type EditorState,
   type Extension,
   RangeSetBuilder,
@@ -15,15 +24,26 @@ import katex from 'katex';
 import 'katex/dist/katex.min.css';
 import { formatMessage, getMessages, type ResolvedLanguage } from '../../i18n';
 import { resolveAssetUrl } from '../../services/api';
+import { openExternalUrl } from '../../services/desktop';
 import { getThemePreset, type ThemePresetId } from '../../themes/presets';
+import { codeLanguageOptions } from './codeLanguages';
 import {
   getCachedMermaidSvg,
   renderMermaidSvg,
   svgToLightboxDataUrl,
 } from './mermaidRenderer';
 
+export interface LinkHoverPayload {
+  text: string;
+  url: string;
+  from: number;
+  to: number;
+  rect: { left: number; top: number; bottom: number; right: number };
+}
+
 export interface LivePreviewOptions {
   onOpenImage: (resolvedUrl: string, alt: string) => void;
+  onLinkHover?: (payload: LinkHoverPayload | null) => void;
   lang: ResolvedLanguage;
   presetId: ThemePresetId;
   readOnly?: boolean;
@@ -151,7 +171,7 @@ function parseTableAlignRow(line: string): ColumnAlign[] | null {
 }
 
 function appendInlineMarkdown(parent: HTMLElement, text: string): void {
-  const tokenRe = /(`[^`]+`|\*\*[^*]+\*\*|~~[^~]+~~|(?<!\*)\*[^*\s][^*]*?\*(?!\*)|\[[^\]]+\]\([^)]+\))/g;
+  const tokenRe = /(`[^`]+`|\*\*[^*]+\*\*|~~[^~]+~~|==[^=\n]+==|(?<!\*)\*[^*\s][^*]*?\*(?!\*)|\[[^\]]+\]\([^)]+\))/g;
   let lastIndex = 0;
   let m: RegExpExecArray | null;
 
@@ -174,6 +194,11 @@ function appendInlineMarkdown(parent: HTMLElement, text: string): void {
       del.className = 'oc-cm-strike';
       del.textContent = token.slice(2, -2);
       parent.appendChild(del);
+    } else if (token.startsWith('==') && token.endsWith('==')) {
+      const mark = document.createElement('mark');
+      mark.className = 'oc-cm-highlight';
+      mark.textContent = token.slice(2, -2);
+      parent.appendChild(mark);
     } else if (token.startsWith('*') && token.endsWith('*')) {
       const em = document.createElement('em');
       em.textContent = token.slice(1, -1);
@@ -228,12 +253,121 @@ class BulletWidget extends WidgetType {
   }
 }
 
+// --- Callout & Fold Helpers ---
+type CalloutType = 'note' | 'tip' | 'important' | 'warning' | 'caution';
+
+const CALLOUT_HEADER_RE = /^(\s*>\s*)\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\](.*)$/i;
+
+const CALLOUT_LABELS: Record<CalloutType, { zh: string; en: string; icon: string }> = {
+  note: { zh: '说明', en: 'Note', icon: 'ℹ' },
+  tip: { zh: '提示', en: 'Tip', icon: '✦' },
+  important: { zh: '重要', en: 'Important', icon: '!' },
+  warning: { zh: '警告', en: 'Warning', icon: '▲' },
+  caution: { zh: '注意', en: 'Caution', icon: '✕' },
+};
+
+class CalloutHeaderWidget extends WidgetType {
+  constructor(
+    private readonly kind: CalloutType,
+    private readonly customTitle: string,
+    private readonly uiLang: ResolvedLanguage
+  ) {
+    super();
+  }
+  eq(other: CalloutHeaderWidget): boolean {
+    return (
+      this.kind === other.kind &&
+      this.customTitle === other.customTitle &&
+      this.uiLang === other.uiLang
+    );
+  }
+  toDOM(): HTMLElement {
+    const meta = CALLOUT_LABELS[this.kind];
+    const header = document.createElement('span');
+    header.className = `oc-cm-callout-title oc-cm-callout-title-${this.kind}`;
+
+    const badge = document.createElement('span');
+    badge.className = 'oc-cm-callout-icon';
+    badge.textContent = meta.icon;
+    header.appendChild(badge);
+
+    const label = document.createElement('span');
+    label.textContent = this.customTitle || (this.uiLang === 'zh-CN' ? meta.zh : meta.en);
+    header.appendChild(label);
+
+    return header;
+  }
+}
+
+function isLineFoldedAt(state: EditorState, lineTo: number): boolean {
+  let folded = false;
+  foldedRanges(state).between(lineTo, lineTo, (from) => {
+    if (from === lineTo) folded = true;
+  });
+  return folded;
+}
+
+function toggleFoldAtLine(view: EditorView, lineNum: number): void {
+  if (lineNum < 1 || lineNum > view.state.doc.lines) return;
+  const line = view.state.doc.line(lineNum);
+  let unfolded = false;
+  foldedRanges(view.state).between(line.from, line.to, (from, to) => {
+    if (from >= line.from && from <= line.to) {
+      view.dispatch({ effects: unfoldEffect.of({ from, to }) });
+      unfolded = true;
+    }
+  });
+  if (unfolded) return;
+  const range = foldable(view.state, line.from, line.to);
+  if (range) {
+    view.dispatch({ effects: foldEffect.of(range) });
+  }
+}
+
+class HeadingFoldWidget extends WidgetType {
+  constructor(
+    private readonly lineNum: number,
+    private readonly folded: boolean
+  ) {
+    super();
+  }
+  eq(other: HeadingFoldWidget): boolean {
+    return this.lineNum === other.lineNum && this.folded === other.folded;
+  }
+  toDOM(view: EditorView): HTMLElement {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `oc-cm-fold-btn${this.folded ? ' is-folded' : ''}`;
+    btn.textContent = this.folded ? '▸' : '▾';
+    btn.setAttribute('aria-label', this.folded ? 'Unfold section' : 'Fold section');
+    btn.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      toggleFoldAtLine(view, this.lineNum);
+    });
+    return btn;
+  }
+  ignoreEvent(): boolean {
+    return true;
+  }
+}
+
+let activeCodeLangMenu: HTMLElement | null = null;
+function closeCodeLangMenu(): void {
+  if (activeCodeLangMenu) {
+    activeCodeLangMenu.remove();
+    activeCodeLangMenu = null;
+  }
+}
+
 class CodeFenceBadgeWidget extends WidgetType {
   constructor(
     private readonly lang: string,
     private readonly isOpening: boolean,
     private readonly fenceLineNum: number,
-    private readonly uiLang: ResolvedLanguage
+    private readonly uiLang: ResolvedLanguage,
+    private readonly folded = false,
+    private readonly readOnly = false
   ) {
     super();
   }
@@ -242,7 +376,9 @@ class CodeFenceBadgeWidget extends WidgetType {
       this.lang === other.lang &&
       this.isOpening === other.isOpening &&
       this.fenceLineNum === other.fenceLineNum &&
-      this.uiLang === other.uiLang
+      this.uiLang === other.uiLang &&
+      this.folded === other.folded &&
+      this.readOnly === other.readOnly
     );
   }
   toDOM(view: EditorView): HTMLElement {
@@ -270,9 +406,128 @@ class CodeFenceBadgeWidget extends WidgetType {
     }
     leftGroup.appendChild(dots);
 
-    const pill = document.createElement('span');
-    pill.className = 'oc-cm-code-lang-pill';
-    pill.textContent = this.lang || 'code';
+    // Fold button for code blocks
+    const foldBtn = document.createElement('button');
+    foldBtn.type = 'button';
+    foldBtn.className = `oc-cm-code-fold-btn${this.folded ? ' is-folded' : ''}`;
+    foldBtn.textContent = this.folded ? '▸' : '▾';
+    foldBtn.title = this.folded ? lp.unfoldCode : lp.foldCode;
+    foldBtn.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      toggleFoldAtLine(view, this.fenceLineNum);
+    });
+    leftGroup.appendChild(foldBtn);
+
+    // Interactive language selector pill
+    const pill = document.createElement('button');
+    pill.type = 'button';
+    pill.className = `oc-cm-code-lang-pill${this.readOnly ? '' : ' is-interactive'}`;
+    pill.textContent = this.lang || 'plain text';
+    if (!this.readOnly) {
+      pill.title = lp.changeLanguage;
+      pill.addEventListener('mousedown', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+      });
+      pill.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        closeCodeLangMenu();
+
+        const rect = pill.getBoundingClientRect();
+        const menu = document.createElement('div');
+        menu.className = 'oc-cm-lang-menu';
+        const left = Math.min(rect.left, window.innerWidth - 210);
+        const openAbove = rect.bottom + 240 > window.innerHeight && rect.top > 240;
+        menu.style.left = `${Math.max(8, left)}px`;
+        if (openAbove) {
+          menu.style.bottom = `${window.innerHeight - rect.top + 4}px`;
+        } else {
+          menu.style.top = `${rect.bottom + 4}px`;
+        }
+
+        const input = document.createElement('input');
+        input.type = 'text';
+        input.className = 'oc-cm-lang-search';
+        input.placeholder = lp.searchLanguage;
+        menu.appendChild(input);
+
+        const listEl = document.createElement('div');
+        listEl.className = 'oc-cm-lang-list';
+        menu.appendChild(listEl);
+
+        const applyLang = (nextLang: string) => {
+          closeCodeLangMenu();
+          if (this.fenceLineNum < 1 || this.fenceLineNum > view.state.doc.lines) return;
+          const line = view.state.doc.line(this.fenceLineNum);
+          const match = line.text.match(/^(\s*(?:`{3,}|~{3,}))(.*)$/);
+          if (!match) return;
+          const updated = `${match[1]}${nextLang}`;
+          view.dispatch({
+            changes: { from: line.from, to: line.to, insert: updated },
+          });
+        };
+
+        const renderOptions = (q: string) => {
+          listEl.innerHTML = '';
+          const query = q.trim().toLowerCase();
+          const filtered = codeLanguageOptions.filter(
+            (opt) =>
+              !query ||
+              opt.label.toLowerCase().includes(query) ||
+              opt.id.includes(query) ||
+              opt.aliases.some((a) => a.includes(query))
+          );
+          if (filtered.length === 0 && query) {
+            const customBtn = document.createElement('button');
+            customBtn.type = 'button';
+            customBtn.className = 'oc-cm-lang-item';
+            customBtn.textContent = query;
+            customBtn.addEventListener('click', () => applyLang(query));
+            listEl.appendChild(customBtn);
+            return;
+          }
+          for (const opt of filtered) {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            const isCurrent =
+              opt.id === this.lang.toLowerCase() ||
+              (opt.id === '' && !this.lang) ||
+              opt.aliases.includes(this.lang.toLowerCase());
+            btn.className = `oc-cm-lang-item${isCurrent ? ' is-active' : ''}`;
+            btn.innerHTML = `<span>${opt.label}</span><span class="oc-cm-lang-id">${opt.id || 'txt'}</span>`;
+            btn.addEventListener('click', () => applyLang(opt.id));
+            listEl.appendChild(btn);
+          }
+        };
+
+        input.addEventListener('input', () => renderOptions(input.value));
+        input.addEventListener('keydown', (ke) => {
+          if (ke.key === 'Escape') {
+            ke.preventDefault();
+            closeCodeLangMenu();
+          } else if (ke.key === 'Enter') {
+            ke.preventDefault();
+            const firstBtn = listEl.querySelector('button') as HTMLButtonElement | null;
+            firstBtn?.click();
+          }
+        });
+
+        renderOptions('');
+        document.body.appendChild(menu);
+        activeCodeLangMenu = menu;
+        input.focus();
+
+        const onOutside = (ev: MouseEvent) => {
+          if (!menu.contains(ev.target as Node) && ev.target !== pill) {
+            closeCodeLangMenu();
+            window.removeEventListener('mousedown', onOutside, true);
+          }
+        };
+        window.addEventListener('mousedown', onOutside, true);
+      });
+    }
     leftGroup.appendChild(pill);
 
     header.appendChild(leftGroup);
@@ -343,7 +598,10 @@ class CodeFenceBadgeWidget extends WidgetType {
   }
   ignoreEvent(event: Event): boolean {
     const target = event.target as HTMLElement | null;
-    return Boolean(target && target.closest('.oc-cm-code-copy-btn'));
+    return Boolean(
+      target &&
+        target.closest('.oc-cm-code-copy-btn, .oc-cm-code-lang-pill, .oc-cm-code-fold-btn')
+    );
   }
 }
 
@@ -850,22 +1108,61 @@ class VideoWidget extends WidgetType {
 class LinkTextWidget extends WidgetType {
   constructor(
     private readonly text: string,
-    private readonly url: string
+    private readonly url: string,
+    private readonly nodeFrom: number,
+    private readonly nodeTo: number,
+    private readonly readOnly: boolean,
+    private readonly onLinkHover?: (payload: LinkHoverPayload | null) => void
   ) {
     super();
   }
   eq(other: LinkTextWidget): boolean {
-    return this.text === other.text && this.url === other.url;
+    return (
+      this.text === other.text &&
+      this.url === other.url &&
+      this.nodeFrom === other.nodeFrom &&
+      this.nodeTo === other.nodeTo &&
+      this.readOnly === other.readOnly
+    );
   }
-  toDOM(): HTMLElement {
+  toDOM(view: EditorView): HTMLElement {
     const a = document.createElement('a');
     a.textContent = this.text;
     a.href = this.url;
     a.target = '_blank';
     a.rel = 'noopener noreferrer';
     a.className = 'oc-cm-link';
+
+    if (this.onLinkHover) {
+      a.addEventListener('mouseenter', () => {
+        const rect = a.getBoundingClientRect();
+        this.onLinkHover?.({
+          text: this.text,
+          url: this.url,
+          from: this.nodeFrom,
+          to: this.nodeTo,
+          rect: {
+            left: rect.left,
+            top: rect.top,
+            bottom: rect.bottom,
+            right: rect.right,
+          },
+        });
+      });
+      a.addEventListener('mouseleave', () => {
+        this.onLinkHover?.(null);
+      });
+    }
+
     a.addEventListener('click', (e) => {
+      e.preventDefault();
       e.stopPropagation();
+      if (this.readOnly || e.ctrlKey || e.metaKey) {
+        void openExternalUrl(this.url);
+      } else {
+        view.dispatch({ selection: { anchor: this.nodeFrom } });
+        view.focus();
+      }
     });
     return a;
   }
@@ -886,6 +1183,7 @@ interface ParsedInlineLine {
   images: ParsedInlineMatch[];
   codes: ParsedInlineMatch[];
   links: ParsedInlineMatch[];
+  highlights: ParsedInlineMatch[];
   bolds: ParsedInlineMatch[];
   strikes: ParsedInlineMatch[];
   italics: ParsedInlineMatch[];
@@ -922,6 +1220,7 @@ function getParsedInlineLine(text: string): ParsedInlineLine {
     images: text.includes('![') ? execAll(/!\[([^\]]*)\]\(([^)]+)\)/g, text) : [],
     codes: text.includes('`') ? execAll(/`([^`]+)`/g, text) : [],
     links: text.includes('](') ? execAll(/(?<!!)\[([^\]]+)\]\(([^)]+)\)/g, text) : [],
+    highlights: text.includes('==') ? execAll(/==([^=\n]+)==/g, text) : [],
     bolds: text.includes('**') ? execAll(/\*\*([^*]+)\*\*/g, text) : [],
     strikes: text.includes('~~') ? execAll(/~~([^~]+)~~/g, text) : [],
     italics: text.includes('*') ? execAll(/(?<!\*)\*([^*\s][^*]*?)\*(?!\*)/g, text) : [],
@@ -955,6 +1254,7 @@ function buildLivePreviewDecorations(
     !options.readOnly && selectionTouches(state, from, to);
 
   let inCodeBlock = false;
+  let activeCalloutKind: CalloutType | null = null;
   let lineNum = 1;
   // Stack of raw indentation widths for the current list, used to normalize
   // nested list indentation (2-space, 4-space, tabs all render consistently).
@@ -1026,16 +1326,25 @@ function buildLivePreviewDecorations(
       });
 
       if (!lineActive) {
+        const codeFolded = opening && isLineFoldedAt(state, line.to);
         items.push({
           from: line.from,
           to: line.to,
           deco: Decoration.replace({
-            widget: new CodeFenceBadgeWidget(lang, opening, lineNum, options.lang),
+            widget: new CodeFenceBadgeWidget(
+              lang,
+              opening,
+              lineNum,
+              options.lang,
+              codeFolded,
+              Boolean(options.readOnly)
+            ),
           }),
         });
       }
 
       inCodeBlock = !inCodeBlock;
+      activeCalloutKind = null;
       resetListIndent();
       lineNum++;
       continue;
@@ -1196,16 +1505,29 @@ function buildLivePreviewDecorations(
       continue;
     }
 
-    // Headings (# to ######)
+    // Headings (# to ######) with inline fold chevron
     const headingMatch = text.match(/^(#{1,6})\s+/);
     if (headingMatch) {
+      activeCalloutKind = null;
       const level = headingMatch[1].length;
+      const headingFolded = isLineFoldedAt(state, line.to);
+      const canFoldHeading = headingFolded || foldable(state, line.from, line.to) !== null;
       items.push({
         from: line.from,
         to: line.from,
-        deco: Decoration.line({ class: `oc-cm-h${level}` }),
+        deco: Decoration.line({ class: `oc-cm-h${level} oc-cm-heading-line` }),
         isLine: true,
       });
+      if (canFoldHeading) {
+        items.push({
+          from: line.from,
+          to: line.from,
+          deco: Decoration.widget({
+            widget: new HeadingFoldWidget(lineNum, headingFolded),
+            side: -1,
+          }),
+        });
+      }
       if (!lineActive) {
         items.push({
           from: line.from,
@@ -1215,15 +1537,57 @@ function buildLivePreviewDecorations(
       }
     }
 
-    // Blockquote
+    // Callout (> [!NOTE|TIP|IMPORTANT|WARNING|CAUTION]) or standard Blockquote
+    const calloutHeaderMatch = text.match(CALLOUT_HEADER_RE);
     const quoteMatch = text.match(/^(\s*>\s?)/);
-    if (quoteMatch) {
+    if (calloutHeaderMatch) {
+      const kind = calloutHeaderMatch[2].toLowerCase() as CalloutType;
+      activeCalloutKind = kind;
+      const nextIsQuote =
+        lineNum + 1 <= doc.lines && /^\s*>\s?/.test(doc.line(lineNum + 1).text);
+      const customTitle = calloutHeaderMatch[3].trim();
       items.push({
         from: line.from,
         to: line.from,
-        deco: Decoration.line({ class: 'oc-cm-blockquote' }),
+        deco: Decoration.line({
+          class: `oc-cm-callout oc-cm-callout-${kind} oc-cm-callout-first${nextIsQuote ? '' : ' oc-cm-callout-last'}`,
+        }),
         isLine: true,
       });
+      if (!lineActive) {
+        items.push({
+          from: line.from,
+          to: line.to,
+          deco: Decoration.replace({
+            widget: new CalloutHeaderWidget(kind, customTitle, options.lang),
+          }),
+        });
+      }
+      resetListIndent();
+      lineNum++;
+      continue;
+    } else if (quoteMatch) {
+      if (activeCalloutKind) {
+        const nextIsQuote =
+          lineNum + 1 <= doc.lines &&
+          /^\s*>\s?/.test(doc.line(lineNum + 1).text) &&
+          !CALLOUT_HEADER_RE.test(doc.line(lineNum + 1).text);
+        items.push({
+          from: line.from,
+          to: line.from,
+          deco: Decoration.line({
+            class: `oc-cm-callout oc-cm-callout-${activeCalloutKind}${nextIsQuote ? '' : ' oc-cm-callout-last'}`,
+          }),
+          isLine: true,
+        });
+      } else {
+        items.push({
+          from: line.from,
+          to: line.from,
+          deco: Decoration.line({ class: 'oc-cm-blockquote' }),
+          isLine: true,
+        });
+      }
       if (!lineActive) {
         items.push({
           from: line.from,
@@ -1231,6 +1595,8 @@ function buildLivePreviewDecorations(
           deco: Decoration.replace({}),
         });
       }
+    } else {
+      activeCalloutKind = null;
     }
 
     // List indentation normalization (unordered & task lists)
@@ -1409,9 +1775,32 @@ function buildLivePreviewDecorations(
           from: start,
           to: end,
           deco: Decoration.replace({
-            widget: new LinkTextWidget(m.group1 ?? '', (m.group2 ?? '').trim()),
+            widget: new LinkTextWidget(
+              m.group1 ?? '',
+              (m.group2 ?? '').trim(),
+              start,
+              end,
+              Boolean(options.readOnly),
+              options.onLinkHover
+            ),
           }),
         });
+      }
+    }
+
+    // 3b. Highlight: ==text==
+    for (const m of parsed.highlights) {
+      const start = line.from + m.offset;
+      const end = start + m.length;
+      if (isClaimed(start, end)) continue;
+      items.push({
+        from: start + 2,
+        to: end - 2,
+        deco: Decoration.mark({ class: 'oc-cm-highlight' }),
+      });
+      if (!isActive(start, end)) {
+        items.push({ from: start, to: start + 2, deco: Decoration.replace({}) });
+        items.push({ from: end - 2, to: end, deco: Decoration.replace({}) });
       }
     }
 
@@ -1484,13 +1873,88 @@ function buildLivePreviewDecorations(
   return builder.finish();
 }
 
+// --- Markdown Heading & Fenced Code Block Folding ---
+const markdownFoldService = foldService.of((state, lineStart) => {
+  const doc = state.doc;
+  const line = doc.lineAt(lineStart);
+  const text = line.text;
+  const trimmed = text.trim();
+
+  // 1. Fenced code block fold (``` or ~~~)
+  if (trimmed.startsWith('```') || trimmed.startsWith('~~~')) {
+    const marker = trimmed.startsWith('~~~') ? '~~~' : '```';
+    // Ensure this is an opening fence (even number of previous fences)
+    let inFence = false;
+    for (let ln = 1; ln < line.number; ln++) {
+      const t = doc.line(ln).text.trim();
+      if (t.startsWith('```') || t.startsWith('~~~')) inFence = !inFence;
+    }
+    if (!inFence) {
+      for (let ln = line.number + 1; ln <= doc.lines; ln++) {
+        if (doc.line(ln).text.trim().startsWith(marker)) {
+          return { from: line.to, to: doc.line(ln).to };
+        }
+      }
+    }
+    return null;
+  }
+
+  // 2. Heading section fold (# to ######)
+  const headingMatch = text.match(/^(#{1,6})\s+/);
+  if (headingMatch) {
+    const level = headingMatch[1].length;
+    let inFence = false;
+    let lastContentLine = line.number;
+    for (let ln = line.number + 1; ln <= doc.lines; ln++) {
+      const curText = doc.line(ln).text;
+      const curTrimmed = curText.trim();
+      if (curTrimmed.startsWith('```') || curTrimmed.startsWith('~~~')) {
+        inFence = !inFence;
+      }
+      if (!inFence) {
+        const nextHeading = curText.match(/^(#{1,6})\s+/);
+        if (nextHeading && nextHeading[1].length <= level) {
+          break;
+        }
+      }
+      if (curTrimmed !== '') {
+        lastContentLine = ln;
+      }
+    }
+    if (lastContentLine > line.number) {
+      return { from: line.to, to: doc.line(lastContentLine).to };
+    }
+  }
+
+  return null;
+});
+
+export function createMarkdownFoldExtension(includeGutter = false): Extension {
+  const exts: Extension[] = [
+    markdownFoldService,
+    codeFolding({ placeholderText: '···' }),
+  ];
+  if (includeGutter) {
+    exts.push(
+      foldGutter({
+        openText: '▾',
+        closedText: '▸',
+      })
+    );
+  }
+  return exts;
+}
+
 export function createLivePreviewExtension(options: LivePreviewOptions): Extension {
   const field = StateField.define<DecorationSet>({
     create(state) {
       return buildLivePreviewDecorations(state, options);
     },
     update(deco, tr) {
-      if (tr.docChanged || tr.selection) {
+      const foldChanged = tr.effects.some(
+        (e) => e.is(foldEffect) || e.is(unfoldEffect)
+      );
+      if (tr.docChanged || tr.selection || foldChanged) {
         return buildLivePreviewDecorations(tr.state, options);
       }
       return deco;
@@ -1498,9 +1962,9 @@ export function createLivePreviewExtension(options: LivePreviewOptions): Extensi
     provide: (f) => EditorView.decorations.from(f),
   });
 
-  return [flashLineField, field];
+  return [flashLineField, createMarkdownFoldExtension(false), field];
 }
 
 export function createFlashLineExtension(): Extension {
-  return [flashLineField];
+  return [flashLineField, createMarkdownFoldExtension(true)];
 }

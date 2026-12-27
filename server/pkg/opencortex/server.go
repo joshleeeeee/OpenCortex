@@ -119,6 +119,11 @@ func (i *Instance) Port() string {
 	return i.port
 }
 
+// VaultDir returns the absolute path to the currently active Vault directory.
+func (i *Instance) VaultDir() string {
+	return i.rt.Status().VaultDir
+}
+
 // CloseToTray reports whether closing the desktop window should minimize to tray.
 func (i *Instance) CloseToTray() bool {
 	return i.rt.GetAppConfig().CloseToTray

@@ -30,6 +30,7 @@ interface WailsAppBindings {
   PickAndImportXMind?: (parentFolder: string) => Promise<ImportedXMindDesktopResult | null>;
   DownloadAndInstallUpdate?: (url: string, filename: string) => Promise<void>;
   OpenExternalURL?: (url: string) => Promise<void>;
+  RevealInFileExplorer?: (scope: 'notes' | 'mindmaps' | '', relPath: string) => Promise<void>;
   SetCloseToTray?: (enabled: boolean) => Promise<void>;
   NotifyLocked?: () => Promise<void>;
   WindowMinimise?: () => Promise<void>;
@@ -100,6 +101,16 @@ export async function openExternalUrl(url: string): Promise<void> {
     return;
   }
   window.open(url, '_blank', 'noopener,noreferrer');
+}
+
+export async function revealInFileExplorer(
+  scope: 'notes' | 'mindmaps' | '',
+  relPath = ''
+): Promise<boolean> {
+  const app = getWailsApp();
+  if (!app?.RevealInFileExplorer) return false;
+  await app.RevealInFileExplorer(scope, relPath);
+  return true;
 }
 
 export async function syncCloseToTray(enabled: boolean): Promise<void> {
