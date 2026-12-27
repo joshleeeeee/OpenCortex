@@ -15,6 +15,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -82,7 +84,15 @@ jobs:
           if ($LASTEXITCODE -eq 0) {
             gh release upload $tag $files --repo $env:GITHUB_REPOSITORY --clobber
           } else {
-            gh release create $tag $files --repo $env:GITHUB_REPOSITORY --title "OpenCortex $tag" --generate-notes
+            $prevTag = (git tag --sort=-v:refname | Where-Object { $_ -ne $tag -and $_ -like "v*" } | Select-Object -First 1)
+            if ($prevTag) {
+              $commits = git log "$prevTag..$tag" --pretty=format:"- %s" | Where-Object { $_ -notmatch "^- chore\(release\):" }
+              $notes = "## What's Changed`n`n" + ($commits -join "`n") + "`n`n**Full Changelog**: https://github.com/$($env:GITHUB_REPOSITORY)/compare/$prevTag...$tag"
+            } else {
+              $notes = "Release $tag"
+            }
+            $notes | Set-Content -Path release-notes.md -Encoding utf8
+            gh release create $tag $files --repo $env:GITHUB_REPOSITORY --title "OpenCortex $tag" --notes-file release-notes.md
             if ($LASTEXITCODE -ne 0) {
               gh release upload $tag $files --repo $env:GITHUB_REPOSITORY --clobber
             }
@@ -94,6 +104,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -139,7 +151,14 @@ jobs:
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$TAG" release-mac/* --repo "$GITHUB_REPOSITORY" --clobber
           else
-            gh release create "$TAG" release-mac/* --repo "$GITHUB_REPOSITORY" --title "OpenCortex $TAG" --generate-notes || \
+            PREV_TAG=$(git tag --sort=-v:refname | grep -E '^v' | grep -v "^${TAG}$" | head -n 1 || true)
+            if [ -n "$PREV_TAG" ]; then
+              COMMITS=$(git log "${PREV_TAG}..${TAG}" --pretty=format:"- %s" | grep -v '^- chore(release):' || true)
+              printf "## What's Changed\n\n%s\n\n**Full Changelog**: https://github.com/%s/compare/%s...%s\n" "$COMMITS" "$GITHUB_REPOSITORY" "$PREV_TAG" "$TAG" > release-notes.md
+            else
+              printf "Release %s\n" "$TAG" > release-notes.md
+            fi
+            gh release create "$TAG" release-mac/* --repo "$GITHUB_REPOSITORY" --title "OpenCortex $TAG" --notes-file release-notes.md || \
               gh release upload "$TAG" release-mac/* --repo "$GITHUB_REPOSITORY" --clobber
           fi
 
@@ -149,6 +168,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -191,7 +212,14 @@ jobs:
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$TAG" release-linux/* --repo "$GITHUB_REPOSITORY" --clobber
           else
-            gh release create "$TAG" release-linux/* --repo "$GITHUB_REPOSITORY" --title "OpenCortex $TAG" --generate-notes || \
+            PREV_TAG=$(git tag --sort=-v:refname | grep -E '^v' | grep -v "^${TAG}$" | head -n 1 || true)
+            if [ -n "$PREV_TAG" ]; then
+              COMMITS=$(git log "${PREV_TAG}..${TAG}" --pretty=format:"- %s" | grep -v '^- chore(release):' || true)
+              printf "## What's Changed\n\n%s\n\n**Full Changelog**: https://github.com/%s/compare/%s...%s\n" "$COMMITS" "$GITHUB_REPOSITORY" "$PREV_TAG" "$TAG" > release-notes.md
+            else
+              printf "Release %s\n" "$TAG" > release-notes.md
+            fi
+            gh release create "$TAG" release-linux/* --repo "$GITHUB_REPOSITORY" --title "OpenCortex $TAG" --notes-file release-notes.md || \
               gh release upload "$TAG" release-linux/* --repo "$GITHUB_REPOSITORY" --clobber
           fi
 
