@@ -98,21 +98,21 @@ export function NoteOutline({
         onClick={onClose}
       />
 
-      {/* Minimalist left-side editorial Table of Contents */}
+      {/* Minimalist left-side editorial TOC with subtle guide rail */}
       <aside
         data-outline="true"
-        className="group/outline absolute inset-y-0 left-0 z-30 flex w-64 max-w-[80vw] shrink-0 flex-col bg-oc-sidebar shadow-2xl md:static md:z-auto md:w-52 lg:w-56 md:bg-oc-bg md:shadow-none"
+        className="group/outline absolute inset-y-0 left-0 z-30 flex w-64 max-w-[80vw] shrink-0 flex-col border-r border-oc-border/40 bg-oc-sidebar shadow-2xl md:static md:z-auto md:w-56 md:bg-oc-bg md:shadow-none"
       >
-        <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-10 pt-6">
+        <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-10 pt-5">
           {/* Eyebrow label + subtle hover close */}
-          <div className="mb-3.5 flex items-center justify-between gap-2">
-            <span className="text-[11px] font-medium tracking-wide text-oc-muted/70">
+          <div className="mb-3 flex items-center justify-between gap-2 pl-2">
+            <span className="text-[11px] font-medium tracking-wider text-oc-muted">
               {messages.outline.title}
             </span>
             <button
               type="button"
               onClick={onClose}
-              className="rounded-md p-1 text-oc-muted/70 opacity-100 transition hover:bg-oc-elevated hover:text-oc-text md:opacity-0 md:group-hover/outline:opacity-100 md:focus-visible:opacity-100"
+              className="rounded-md p-1 text-oc-muted opacity-100 transition hover:bg-oc-elevated hover:text-oc-text md:opacity-0 md:group-hover/outline:opacity-100 md:focus-visible:opacity-100"
               title={messages.outline.closeTitle}
               aria-label={messages.outline.closeTitle}
             >
@@ -121,7 +121,7 @@ export function NoteOutline({
           </div>
 
           {headings.length === 0 ? (
-            <div className="py-4 text-xs leading-relaxed text-oc-muted/70">
+            <div className="px-2 py-4 text-xs leading-relaxed text-oc-muted">
               {messages.outline.emptyLine1}
               <br />
               {messages.outline.emptyLine2Before}{' '}
@@ -131,7 +131,10 @@ export function NoteOutline({
               {messages.outline.emptyLine2After}
             </div>
           ) : (
-            <nav className="space-y-2.5" aria-label={messages.outline.navAria}>
+            <nav
+              className="relative border-l border-oc-border/70"
+              aria-label={messages.outline.navAria}
+            >
               {headings.map((h) => {
                 const indentDepth = Math.max(0, h.level - minLevel);
                 const isActive = h.line === activeHeadingLine;
@@ -145,15 +148,15 @@ export function NoteOutline({
                         onClose();
                       }
                     }}
-                    style={{ paddingLeft: `${indentDepth * 12}px` }}
+                    style={{ paddingLeft: `${12 + indentDepth * 10}px` }}
                     title={t(messages.outline.jumpTitle, { line: h.line, text: h.text })}
-                    className={`block w-full text-left text-[13px] leading-snug transition-colors ${
+                    className={`relative -ml-px block w-full border-l-2 py-1.5 pr-2 text-left text-xs leading-5 transition-colors ${
                       isActive
-                        ? 'font-semibold text-oc-text'
-                        : 'font-normal text-oc-muted/70 hover:text-oc-text'
+                        ? 'border-oc-accent font-semibold text-oc-text'
+                        : 'border-transparent font-normal text-oc-muted hover:border-oc-muted/50 hover:text-oc-text'
                     }`}
                   >
-                    <span className="line-clamp-2">{h.text}</span>
+                    <span className="block truncate">{h.text}</span>
                   </button>
                 );
               })}
