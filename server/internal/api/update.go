@@ -183,14 +183,43 @@ func (u *updateChecker) fetchFromAtom(ctx context.Context) (*githubRelease, erro
 	if err != nil {
 		return nil, err
 	}
-	rel, err := parseAtomRelease(body, runtime.GOOS, runtime.GOARCH, u.downloadBaseURL)
+	candidates, err := parseAtomReleases(body, runtime.GOOS, runtime.GOARCH, u.downloadBaseURL)
 	if err != nil {
 		return nil, err
 	}
-	return rel, nil
+	// Prefer the newest release whose platform asset actually exists (not 404 while CI is still building).
+	for i := 0; i < len(candidates) && i < 5; i++ {
+		rel := candidates[i]
+		if len(rel.Assets) == 0 {
+			return rel, nil
+		}
+		if exists, known := u.probeAssetExists(ctx, rel.Assets[0].BrowserDownloadURL); !known || exists {
+			return rel, nil
+		}
+	}
+	return candidates[0], nil
 }
 
-func parseAtomRelease(feed []byte, goos, goarch, downloadBaseURL string) (*githubRelease, error) {
+// probeAssetExists sends a HEAD request to check whether a release asset has been uploaded.
+// Returns (exists, known); when network errors occur, known is false so callers don't wrongly drop the entry.
+func (u *updateChecker) probeAssetExists(ctx context.Context, assetURL string) (bool, bool) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodHead, assetURL, nil)
+	if err != nil {
+		return false, false
+	}
+	req.Header.Set("User-Agent", "OpenCortex/"+config.Version)
+	res, err := u.client.Do(req)
+	if err != nil {
+		return false, false
+	}
+	defer res.Body.Close()
+	if res.StatusCode == http.StatusNotFound {
+		return false, true
+	}
+	return res.StatusCode >= 200 && res.StatusCode < 400, true
+}
+
+func parseAtomReleases(feed []byte, goos, goarch, downloadBaseURL string) ([]*githubRelease, error) {
 	var parsed atomFeed
 	if err := xml.Unmarshal(feed, &parsed); err != nil {
 		return nil, fmt.Errorf("invalid GitHub release feed: %v", err)
@@ -199,38 +228,44 @@ func parseAtomRelease(feed []byte, goos, goarch, downloadBaseURL string) (*githu
 		return nil, errors.New("GitHub release feed contained no releases")
 	}
 
-	entry := parsed.Entries[0]
-	releaseURL := ""
-	for _, link := range entry.Links {
-		if link.Rel == "alternate" || link.Rel == "" {
-			releaseURL = strings.TrimSpace(link.Href)
-			break
+	out := make([]*githubRelease, 0, len(parsed.Entries))
+	for _, entry := range parsed.Entries {
+		releaseURL := ""
+		for _, link := range entry.Links {
+			if link.Rel == "alternate" || link.Rel == "" {
+				releaseURL = strings.TrimSpace(link.Href)
+				break
+			}
 		}
-	}
-	if releaseURL == "" && len(entry.Links) > 0 {
-		releaseURL = strings.TrimSpace(entry.Links[0].Href)
-	}
+		if releaseURL == "" && len(entry.Links) > 0 {
+			releaseURL = strings.TrimSpace(entry.Links[0].Href)
+		}
 
-	tag := releaseTagFromURL(releaseURL)
-	if tag == "" {
-		tag = releaseTagFromTitle(entry.Title)
+		tag := releaseTagFromURL(releaseURL)
+		if tag == "" {
+			tag = releaseTagFromTitle(entry.Title)
+		}
+		if tag == "" {
+			continue
+		}
+		if releaseURL == "" {
+			releaseURL = fmt.Sprintf("https://github.com/joshleeeeee/OpenCortex/releases/tag/%s", tag)
+		}
+
+		rel := &githubRelease{
+			TagName: tag,
+			HTMLURL: releaseURL,
+			Body:    htmlToPlainText(entry.Content),
+		}
+		if asset := expectedReleaseAsset(tag, goos, goarch, downloadBaseURL); asset != nil {
+			rel.Assets = []githubAsset{*asset}
+		}
+		out = append(out, rel)
 	}
-	if tag == "" {
+	if len(out) == 0 {
 		return nil, errors.New("could not determine latest release tag from feed")
 	}
-	if releaseURL == "" {
-		releaseURL = fmt.Sprintf("https://github.com/joshleeeeee/OpenCortex/releases/tag/%s", tag)
-	}
-
-	rel := &githubRelease{
-		TagName: tag,
-		HTMLURL: releaseURL,
-		Body:    htmlToPlainText(entry.Content),
-	}
-	if asset := expectedReleaseAsset(tag, goos, goarch, downloadBaseURL); asset != nil {
-		rel.Assets = []githubAsset{*asset}
-	}
-	return rel, nil
+	return out, nil
 }
 
 func releaseTagFromURL(raw string) string {
