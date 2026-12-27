@@ -6,8 +6,8 @@ import (
 )
 
 // Version is the current OpenCortex release version.
-// Override at build time with: -ldflags "-X github.com/opencortex-dev/opencortex/server/internal/config.Version=0.2.10"
-var Version = "0.2.10"
+// Override at build time with: -ldflags "-X github.com/opencortex-dev/opencortex/server/internal/config.Version=0.2.11"
+var Version = "0.2.11"
 
 // Config holds runtime settings for the OpenCortex server.
 type Config struct {
