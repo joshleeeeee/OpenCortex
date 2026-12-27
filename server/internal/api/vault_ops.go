@@ -273,9 +273,8 @@ func (rt *AppRuntime) handleMigrateVault(c *gin.Context) {
 	})
 }
 
-// handleExportVault streams a self-contained ZIP backup of the active Vault
-// (notes, mindmaps, original lossless assets, and a consistent SQLite snapshot).
-func (rt *AppRuntime) handleExportVault(c *gin.Context) {
+// ExportVaultZipToWriter writes a self-contained ZIP backup of the active Vault into dst.
+func (rt *AppRuntime) ExportVaultZipToWriter(dst io.Writer) error {
 	rt.mu.RLock()
 	initialized := rt.appCfg.Initialized
 	vaultDir := rt.appCfg.VaultDir
@@ -283,15 +282,13 @@ func (rt *AppRuntime) handleExportVault(c *gin.Context) {
 	rt.mu.RUnlock()
 
 	if !initialized || strings.TrimSpace(vaultDir) == "" || db == nil {
-		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "vault not initialized"})
-		return
+		return errors.New("vault not initialized")
 	}
 
 	// Create a clean, consistent SQLite snapshot without locking out concurrent readers.
 	tmpFile, err := os.CreateTemp("", "opencortex-vault-export-*.db")
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to prepare database snapshot"})
-		return
+		return errors.New("failed to prepare database snapshot")
 	}
 	tmpDBPath := tmpFile.Name()
 	_ = tmpFile.Close()
@@ -300,17 +297,10 @@ func (rt *AppRuntime) handleExportVault(c *gin.Context) {
 
 	escapedPath := strings.ReplaceAll(tmpDBPath, "'", "''")
 	if _, err := db.Exec(fmt.Sprintf("VACUUM INTO '%s'", escapedPath)); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("failed to snapshot database: %v", err)})
-		return
+		return fmt.Errorf("failed to snapshot database: %w", err)
 	}
 
-	filename := fmt.Sprintf("OpenCortex-Vault-%s.zip", time.Now().Format("20060102"))
-	c.Header("Content-Type", "application/zip")
-	c.Header("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, filename))
-	c.Status(http.StatusOK)
-
-	zw := zip.NewWriter(c.Writer)
-	defer zw.Close()
+	zw := zip.NewWriter(dst)
 
 	addFileToZip := func(fsPath, zipPath string) error {
 		fi, err := os.Stat(fsPath)
@@ -348,7 +338,7 @@ func (rt *AppRuntime) handleExportVault(c *gin.Context) {
 		if info, err := os.Stat(absDir); err != nil || !info.IsDir() {
 			continue
 		}
-		_ = filepath.WalkDir(absDir, func(path string, d fs.DirEntry, walkErr error) error {
+		if err := filepath.WalkDir(absDir, func(path string, d fs.DirEntry, walkErr error) error {
 			if walkErr != nil || d.IsDir() {
 				return nil
 			}
@@ -357,9 +347,28 @@ func (rt *AppRuntime) handleExportVault(c *gin.Context) {
 				return nil
 			}
 			return addFileToZip(path, rel)
-		})
+		}); err != nil {
+			_ = zw.Close()
+			return err
+		}
 	}
 
 	// Add clean SQLite snapshot as data/vault.db.
-	_ = addFileToZip(tmpDBPath, "data/vault.db")
+	if err := addFileToZip(tmpDBPath, "data/vault.db"); err != nil {
+		_ = zw.Close()
+		return err
+	}
+	return zw.Close()
+}
+
+// handleExportVault streams a self-contained ZIP backup of the active Vault.
+func (rt *AppRuntime) handleExportVault(c *gin.Context) {
+	filename := fmt.Sprintf("OpenCortex-Vault-%s.zip", time.Now().Format("20060102"))
+	c.Header("Content-Type", "application/zip")
+	c.Header("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, filename))
+	c.Status(http.StatusOK)
+
+	if err := rt.ExportVaultZipToWriter(c.Writer); err != nil {
+		log.Printf("warning: vault export failed: %v", err)
+	}
 }

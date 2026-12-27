@@ -124,6 +124,20 @@ func (i *Instance) VaultDir() string {
 	return i.rt.Status().VaultDir
 }
 
+// ExportVaultZipToFile writes a full consistent ZIP backup of the active Vault to destPath.
+func (i *Instance) ExportVaultZipToFile(destPath string) error {
+	f, err := os.Create(destPath)
+	if err != nil {
+		return err
+	}
+	if err := i.rt.ExportVaultZipToWriter(f); err != nil {
+		_ = f.Close()
+		_ = os.Remove(destPath)
+		return err
+	}
+	return f.Close()
+}
+
 // CloseToTray reports whether closing the desktop window should minimize to tray.
 func (i *Instance) CloseToTray() bool {
 	return i.rt.GetAppConfig().CloseToTray

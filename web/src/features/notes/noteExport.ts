@@ -1,6 +1,7 @@
 import katex from 'katex';
 import { type ResolvedLanguage } from '../../i18n';
 import { resolveAssetUrl } from '../../services/api';
+import { saveBlobFile } from '../../services/desktop';
 import { type ThemePreset } from '../../themes/presets';
 import { renderMermaidSvg } from './mermaidRenderer';
 
@@ -631,17 +632,6 @@ ${footerBlock}
 </html>`;
 }
 
-function triggerBlobDownload(blob: Blob, filename: string): void {
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
-
 /**
  * Exports a Markdown note as a crisp 2x HiDPI Long PNG image.
  */
@@ -741,7 +731,7 @@ export async function exportNoteAsLongPng(
   const pngBlob = await new Promise<Blob>((resolve, reject) => {
     canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('PNG export failed'))), 'image/png');
   });
-  triggerBlobDownload(pngBlob, `${title || 'note'}.png`);
+  await saveBlobFile(pngBlob, `${title || 'note'}.png`, 'PNG Image (*.png)', '*.png');
 }
 
 /**

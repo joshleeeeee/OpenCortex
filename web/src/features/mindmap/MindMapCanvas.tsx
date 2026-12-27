@@ -48,6 +48,7 @@ import {
 import { ContextMenu, type ContextMenuEntry } from '../../components/ContextMenu';
 import { useI18n } from '../../i18n';
 import { resolveAssetUrl } from '../../services/api';
+import { openExternalUrl } from '../../services/desktop';
 import { useAppStore } from '../../stores/useAppStore';
 import { getThemePreset } from '../../themes/presets';
 import {
@@ -2913,7 +2914,7 @@ export const MindMapCanvas = forwardRef<MindMapCanvasHandle, MindMapCanvasProps>
                             onClick={(e) => {
                               e.stopPropagation();
                               if (pn.node.href) {
-                                window.open(pn.node.href, '_blank', 'noopener,noreferrer');
+                                void openExternalUrl(pn.node.href);
                               }
                             }}
                           >

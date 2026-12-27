@@ -10,6 +10,7 @@ import {
 import { useI18n } from '../../i18n';
 import { getVaultExportUrl, migrateVault, switchVault } from '../../services/api';
 import {
+  exportVaultZipDesktop,
   isDesktopApp,
   pickVaultDirectory,
   revealInFileExplorer,
@@ -83,10 +84,17 @@ export function VaultSwitchCard() {
     }
   };
 
-  const handleExportZip = () => {
+  const handleExportZip = async () => {
     setBusyAction('export');
     setFeedback(null);
     try {
+      if (desktop) {
+        const savedPath = await exportVaultZipDesktop();
+        if (savedPath) {
+          setFeedback({ ok: true, message: `${vs.exportedMsg} ${savedPath}` });
+        }
+        return;
+      }
       const url = getVaultExportUrl();
       const a = document.createElement('a');
       a.href = url;
@@ -95,8 +103,13 @@ export function VaultSwitchCard() {
       a.click();
       document.body.removeChild(a);
       setFeedback({ ok: true, message: vs.exportedMsg });
+    } catch (err) {
+      setFeedback({
+        ok: false,
+        message: err instanceof Error ? err.message : 'Failed to export backup',
+      });
     } finally {
-      window.setTimeout(() => setBusyAction(null), 1000);
+      setBusyAction(null);
     }
   };
 
@@ -110,7 +123,7 @@ export function VaultSwitchCard() {
         <button
           type="button"
           disabled={busyAction !== null}
-          onClick={handleExportZip}
+          onClick={() => void handleExportZip()}
           className="flex shrink-0 items-center gap-1.5 rounded-xl border border-oc-border bg-oc-bg px-3 py-1.5 text-xs font-medium text-oc-text transition hover:bg-oc-elevated disabled:opacity-50"
         >
           {busyAction === 'export' ? (

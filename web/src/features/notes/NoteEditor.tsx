@@ -78,6 +78,7 @@ import {
   pickAndUploadMedia,
   readDesktopClipboardText,
   revealInFileExplorer,
+  saveBlobFile,
 } from '../../services/desktop';
 import { ContextMenu, type ContextMenuEntry } from '../../components/ContextMenu';
 import { ResizeHandle } from '../../components/ResizeHandle';
@@ -1125,14 +1126,7 @@ export function NoteEditor({
         const blob = await resp.blob();
         const ext = blob.type.split('/')[1]?.split('+')[0]?.replace('jpeg', 'jpg') || 'png';
         const baseName = (alt || 'image').replace(/[\\/:*?"<>|]+/g, '_').replace(/\.[a-z0-9]{2,5}$/i, '');
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = `${baseName || 'image'}.${ext}`;
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+        await saveBlobFile(blob, `${baseName || 'image'}.${ext}`, `Image (*.${ext})`, `*.${ext}`);
       } catch {
         void openExternalUrl(src);
       }
@@ -2293,14 +2287,7 @@ export function NoteEditor({
     setExportMenuOpen(false);
     const text = viewRef.current ? viewRef.current.state.doc.toString() : docText;
     const blob = new Blob([text], { type: 'text/markdown;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${title || 'note'}.md`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    void saveBlobFile(blob, `${title || 'note'}.md`, 'Markdown (*.md)', '*.md');
   };
 
   const handleExportLongPng = async () => {
@@ -2838,8 +2825,22 @@ export function NoteEditor({
         )}
       </div>
 
-      {/* CodeMirror 6 Mount Point + Resizable Right Panel (Outline or Cheatsheet) */}
+      {/* Left-side Outline + CodeMirror 6 Mount Point + Resizable Right Cheatsheet */}
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
+        {rightPanel === 'outline' && !zenMode && (
+          <NoteOutline
+            headings={headings}
+            activeLine={activeLine}
+            onJump={(line) => {
+              if (viewRef.current) {
+                ignoreScrollUntilRef.current = performance.now() + 350;
+                jumpToLine(viewRef.current, line);
+                setActiveLine(line);
+              }
+            }}
+            onClose={() => setRightPanel('none')}
+          />
+        )}
         <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
           {activeTable && editorMode !== 'reading' && (
             <div
@@ -2943,38 +2944,23 @@ export function NoteEditor({
             className="min-h-0 min-w-0 flex-1 overflow-hidden"
           />
         </div>
-        {rightPanel !== 'none' && !zenMode && (
-          <ResizeHandle
-            direction="right"
-            width={rightPanelWidth}
-            min={220}
-            max={480}
-            defaultWidth={300}
-            onChange={setRightPanelWidth}
-            ariaLabel={messages.resize.rightPanel}
-          />
-        )}
-        {rightPanel === 'outline' && !zenMode && (
-          <NoteOutline
-            headings={headings}
-            activeLine={activeLine}
-            width={rightPanelWidth}
-            onJump={(line) => {
-              if (viewRef.current) {
-                ignoreScrollUntilRef.current = performance.now() + 350;
-                jumpToLine(viewRef.current, line);
-                setActiveLine(line);
-              }
-            }}
-            onClose={() => setRightPanel('none')}
-          />
-        )}
         {rightPanel === 'cheatsheet' && !zenMode && (
-          <MarkdownCheatsheet
-            width={rightPanelWidth}
-            onClose={() => setRightPanel('none')}
-            onInsert={(snippet, cursorOffset) => insertSnippet(snippet, cursorOffset)}
-          />
+          <>
+            <ResizeHandle
+              direction="right"
+              width={rightPanelWidth}
+              min={220}
+              max={480}
+              defaultWidth={300}
+              onChange={setRightPanelWidth}
+              ariaLabel={messages.resize.rightPanel}
+            />
+            <MarkdownCheatsheet
+              width={rightPanelWidth}
+              onClose={() => setRightPanel('none')}
+              onInsert={(snippet, cursorOffset) => insertSnippet(snippet, cursorOffset)}
+            />
+          </>
         )}
       </div>
 

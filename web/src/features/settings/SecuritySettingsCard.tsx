@@ -1,8 +1,13 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { CheckCircle2, Eye, EyeOff, Loader2, Lock, ShieldCheck } from 'lucide-react';
 import { useI18n } from '../../i18n';
 import { changePassword, updateSystemPreferences } from '../../services/api';
-import { isDesktopApp, syncCloseToTray } from '../../services/desktop';
+import {
+  getAutoStartDesktop,
+  isDesktopApp,
+  setAutoStartDesktop,
+  syncCloseToTray,
+} from '../../services/desktop';
 import { useAppStore } from '../../stores/useAppStore';
 
 export function SecuritySettingsCard() {
@@ -18,6 +23,37 @@ export function SecuritySettingsCard() {
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<{ ok: boolean; message: string } | null>(null);
   const [prefsBusy, setPrefsBusy] = useState(false);
+  const [autoStart, setAutoStart] = useState(false);
+
+  const desktopApp = isDesktopApp();
+
+  useEffect(() => {
+    if (!desktopApp) return;
+    let active = true;
+    void getAutoStartDesktop().then((val) => {
+      if (active) setAutoStart(val);
+    });
+    return () => {
+      active = false;
+    };
+  }, [desktopApp]);
+
+  const handleToggleAutoStart = async (next: boolean) => {
+    setPrefsBusy(true);
+    setFeedback(null);
+    try {
+      await setAutoStartDesktop(next);
+      setAutoStart(next);
+      setFeedback({ ok: true, message: au.prefsSaved });
+    } catch (err) {
+      setFeedback({
+        ok: false,
+        message: err instanceof Error ? err.message : au.passwordWrongCurrent,
+      });
+    } finally {
+      setPrefsBusy(false);
+    }
+  };
 
   const handleSavePassword = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -183,26 +219,57 @@ export function SecuritySettingsCard() {
       </section>
 
       {showDesktopPrefs && (
-        <section className="flex items-center justify-between gap-4 rounded-xl border border-oc-border bg-oc-sidebar/40 p-4">
-          <div>
-            <h4 className="text-xs font-semibold text-oc-text">{au.desktopSectionTitle}</h4>
-            <div className="mt-1 text-xs font-medium text-oc-text">{au.closeToTrayLabel}</div>
-            <p className="mt-0.5 text-[11px] leading-relaxed text-oc-muted">{au.closeToTrayDesc}</p>
-          </div>
-          <button
-            type="button"
-            disabled={prefsBusy}
-            onClick={() => void handleToggleCloseToTray(!(systemStatus?.closeToTray ?? true))}
-            className={`relative h-6 w-11 shrink-0 rounded-full transition ${
-              (systemStatus?.closeToTray ?? true) ? 'bg-oc-accent' : 'bg-oc-border'
-            }`}
-          >
-            <span
-              className={`block h-4 w-4 rounded-full bg-white shadow transition-transform ${
-                (systemStatus?.closeToTray ?? true) ? 'translate-x-6' : 'translate-x-1'
+        <section className="space-y-4 rounded-xl border border-oc-border bg-oc-sidebar/40 p-4">
+          <h4 className="text-xs font-semibold text-oc-text">{au.desktopSectionTitle}</h4>
+          <div className="flex items-center justify-between gap-4">
+            <div>
+              <div className="text-xs font-medium text-oc-text">{au.closeToTrayLabel}</div>
+              <p className="mt-0.5 text-[11px] leading-relaxed text-oc-muted">
+                {au.closeToTrayDesc}
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={prefsBusy}
+              onClick={() => void handleToggleCloseToTray(!(systemStatus?.closeToTray ?? true))}
+              className={`relative h-6 w-11 shrink-0 rounded-full transition ${
+                (systemStatus?.closeToTray ?? true) ? 'bg-oc-accent' : 'bg-oc-border'
               }`}
-            />
-          </button>
+            >
+              <span
+                className={`block h-4 w-4 rounded-full bg-white shadow transition-transform ${
+                  (systemStatus?.closeToTray ?? true) ? 'translate-x-6' : 'translate-x-1'
+                }`}
+              />
+            </button>
+          </div>
+          {desktopApp && (
+            <>
+              <div className="h-px bg-oc-border" />
+              <div className="flex items-center justify-between gap-4">
+                <div>
+                  <div className="text-xs font-medium text-oc-text">{au.autoStartLabel}</div>
+                  <p className="mt-0.5 text-[11px] leading-relaxed text-oc-muted">
+                    {au.autoStartDesc}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={prefsBusy}
+                  onClick={() => void handleToggleAutoStart(!autoStart)}
+                  className={`relative h-6 w-11 shrink-0 rounded-full transition ${
+                    autoStart ? 'bg-oc-accent' : 'bg-oc-border'
+                  }`}
+                >
+                  <span
+                    className={`block h-4 w-4 rounded-full bg-white shadow transition-transform ${
+                      autoStart ? 'translate-x-6' : 'translate-x-1'
+                    }`}
+                  />
+                </button>
+              </div>
+            </>
+          )}
         </section>
       )}
     </div>

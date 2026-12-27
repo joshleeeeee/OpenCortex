@@ -16,6 +16,7 @@ import {
 import { useAppStore } from '../../stores/useAppStore';
 import { ResizeHandle } from '../../components/ResizeHandle';
 import { useI18n } from '../../i18n';
+import { saveBlobFile } from '../../services/desktop';
 import { FileTree } from './FileTree';
 import { ImageLightbox } from './ImageLightbox';
 import { NoteEditor } from './NoteEditor';
@@ -357,14 +358,8 @@ export function NotesPage() {
     if (node.type !== 'file') return;
     const file = await fetchNoteFile(node.path);
     const blob = new Blob([file.content], { type: 'text/markdown;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = node.name.endsWith('.md') ? node.name : `${node.name}.md`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    const filename = node.name.endsWith('.md') ? node.name : `${node.name}.md`;
+    await saveBlobFile(blob, filename, 'Markdown (*.md)', '*.md');
   };
 
   const isSearching = searchQuery.trim().length > 0;

@@ -887,6 +887,8 @@ export const zh = {
     desktopSectionTitle: '桌面端行为',
     closeToTrayLabel: '关闭窗口时最小化到系统托盘',
     closeToTrayDesc: '保持后台服务运行，便于手机或局域网随时连接。关闭后点击 × 将直接退出程序。',
+    autoStartLabel: '开机自动启动',
+    autoStartDesc: '登录 Windows 时自动启动 OpenCortex。',
     prefsSaved: '偏好设置已保存',
   },
   vaultSettings: {

@@ -9,6 +9,7 @@ import { NotesPage } from './features/notes/NotesPage';
 import { SetupWizard } from './features/onboarding/SetupWizard';
 import { TodoPage } from './features/todo/TodoPage';
 import { fetchSystemStatus, verifyAuth } from './services/api';
+import { isDesktopApp } from './services/desktop';
 import { type SystemStatus, useAppStore } from './stores/useAppStore';
 
 export default function App() {
@@ -92,6 +93,19 @@ export default function App() {
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
+      // Block leftover browser shortcuts in desktop WebView2 so the app feels 100% native
+      if (isDesktopApp()) {
+        const keyLower = e.key.toLowerCase();
+        if (
+          e.key === 'F5' ||
+          ((e.ctrlKey || e.metaKey) && !e.altKey && (keyLower === 'r' || keyLower === 'p'))
+        ) {
+          e.preventDefault();
+          e.stopPropagation();
+          return;
+        }
+      }
+
       if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
       const st = useAppStore.getState();
       if (e.key === '+' || e.key === '=' || e.code === 'Equal' || e.code === 'NumpadAdd') {

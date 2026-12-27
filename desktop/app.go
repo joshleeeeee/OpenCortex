@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
@@ -38,7 +39,25 @@ func (a *App) OnStartup(ctx context.Context) {
 	go a.startTray()
 }
 
+func (a *App) saveCurrentWindowState(ctx context.Context) {
+	if ctx == nil {
+		return
+	}
+	maximised := runtime.WindowIsMaximised(ctx)
+	w, h := runtime.WindowGetSize(ctx)
+	if maximised {
+		// Keep previous normal width/height when maximized so un-maximizing restores comfortably
+		prev := loadWindowState()
+		persistWindowState(savedWindowState{Width: prev.Width, Height: prev.Height, Maximised: true})
+		return
+	}
+	if w >= 900 && h >= 620 {
+		persistWindowState(savedWindowState{Width: w, Height: h, Maximised: false})
+	}
+}
+
 func (a *App) OnBeforeClose(ctx context.Context) (prevent bool) {
+	a.saveCurrentWindowState(ctx)
 	if a.forceQuit.Load() {
 		return false
 	}
@@ -49,7 +68,8 @@ func (a *App) OnBeforeClose(ctx context.Context) (prevent bool) {
 	return false
 }
 
-func (a *App) OnShutdown(_ context.Context) {
+func (a *App) OnShutdown(ctx context.Context) {
+	a.saveCurrentWindowState(ctx)
 	a.stopTray()
 	if err := a.srv.Close(); err != nil {
 		log.Printf("error closing OpenCortex server: %v", err)
@@ -173,6 +193,16 @@ func (a *App) SetCloseToTray(enabled bool) error {
 	return a.srv.SetCloseToTray(enabled)
 }
 
+// GetAutoStart reports whether launch-at-login is currently enabled on Windows.
+func (a *App) GetAutoStart() bool {
+	return isAutoStartEnabled()
+}
+
+// SetAutoStart enables or disables launch-at-login on Windows (per-user HKCU Run key).
+func (a *App) SetAutoStart(enabled bool) error {
+	return setAutoStartEnabled(enabled)
+}
+
 // WindowMinimise minimizes the native desktop window.
 func (a *App) WindowMinimise() {
 	if a.ctx != nil {
@@ -223,6 +253,67 @@ func (a *App) ReadClipboardText() (string, error) {
 		return "", errors.New("app context not ready")
 	}
 	return runtime.ClipboardGetText(a.ctx)
+}
+
+// ExportVaultZip opens a native OS Save dialog and streams a full Vault ZIP backup directly to disk,
+// avoiding the WebView2 browser Downloads popup.
+func (a *App) ExportVaultZip() (string, error) {
+	if a.ctx == nil {
+		return "", errors.New("app context not ready")
+	}
+	defaultName := fmt.Sprintf("OpenCortex-Vault-%s.zip", time.Now().Format("20060102"))
+	destPath, err := runtime.SaveFileDialog(a.ctx, runtime.SaveDialogOptions{
+		Title:           "Export Vault Backup",
+		DefaultFilename: defaultName,
+		Filters: []runtime.FileFilter{
+			{DisplayName: "ZIP Archive (*.zip)", Pattern: "*.zip"},
+		},
+	})
+	if err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(destPath) == "" {
+		return "", nil
+	}
+	if err := a.srv.ExportVaultZipToFile(destPath); err != nil {
+		return "", err
+	}
+	return destPath, nil
+}
+
+// SaveExportedFile opens a native OS Save dialog and writes base64-encoded bytes to the chosen path.
+func (a *App) SaveExportedFile(defaultName string, filterDisplay string, filterPattern string, base64Data string) (string, error) {
+	if a.ctx == nil {
+		return "", errors.New("app context not ready")
+	}
+	opts := runtime.SaveDialogOptions{
+		Title:           "Save File",
+		DefaultFilename: strings.TrimSpace(defaultName),
+	}
+	if strings.TrimSpace(filterPattern) != "" {
+		display := strings.TrimSpace(filterDisplay)
+		if display == "" {
+			display = filterPattern
+		}
+		opts.Filters = []runtime.FileFilter{
+			{DisplayName: display, Pattern: strings.TrimSpace(filterPattern)},
+		}
+	}
+	destPath, err := runtime.SaveFileDialog(a.ctx, opts)
+	if err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(destPath) == "" {
+		return "", nil
+	}
+	data, err := base64.StdEncoding.DecodeString(base64Data)
+	if err != nil {
+		return "", fmt.Errorf("invalid file data: %w", err)
+	}
+	if err := os.WriteFile(destPath, data, 0o644); err != nil {
+		return "", err
+	}
+	return destPath, nil
 }
 
 // RevealInFileExplorer opens the OS file manager (Windows Explorer / macOS Finder / Linux xdg-open)

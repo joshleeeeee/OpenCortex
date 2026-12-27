@@ -41,6 +41,7 @@ import {
   onXMindImportProgress,
   pickAndImportXMind,
   pickAndUploadMedia,
+  saveBlobFile,
   type XMindImportProgress,
 } from '../../services/desktop';
 import { uploadAsset, type TreeSortMode } from '../../services/notesApi';
@@ -150,14 +151,18 @@ function cloneDoc(doc: MindMapDoc): MindMapDoc {
 }
 
 function triggerBlobDownload(blob: Blob, filename: string): void {
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+  const lower = filename.toLowerCase();
+  const filterDisplay = lower.endsWith('.xmind')
+    ? 'XMind (*.xmind)'
+    : lower.endsWith('.md')
+      ? 'Markdown (*.md)'
+      : '';
+  const filterPattern = lower.endsWith('.xmind')
+    ? '*.xmind'
+    : lower.endsWith('.md')
+      ? '*.md'
+      : '';
+  void saveBlobFile(blob, filename, filterDisplay, filterPattern);
 }
 
 export function MindMapPage() {

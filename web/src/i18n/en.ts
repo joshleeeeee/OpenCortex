@@ -882,6 +882,8 @@ export const en: Messages = {
     desktopSectionTitle: 'Desktop Behavior',
     closeToTrayLabel: 'Minimize to system tray on close',
     closeToTrayDesc: 'Keep the background service running for LAN/mobile sync. Turn off to exit immediately on close.',
+    autoStartLabel: 'Launch at system startup',
+    autoStartDesc: 'Automatically start OpenCortex when you sign in to Windows.',
     prefsSaved: 'Preferences saved',
   },
   vaultSettings: {

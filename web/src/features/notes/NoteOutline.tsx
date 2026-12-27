@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { ListTree, X } from 'lucide-react';
+import { X } from 'lucide-react';
 import { useI18n } from '../../i18n';
 
 export interface HeadingItem {
@@ -16,6 +16,7 @@ function stripInlineMarkdown(raw: string): string {
     .replace(/\*\*([^*]+)\*\*/g, '$1')
     .replace(/__([^_]+)__/g, '$1')
     .replace(/~~([^~]+)~~/g, '$1')
+    .replace(/==([^=]+)==/g, '$1')
     .replace(/\*([^*]+)\*/g, '$1')
     .replace(/_([^_]+)_/g, '$1')
     .trim();
@@ -58,7 +59,6 @@ export function extractHeadings(markdown: string): HeadingItem[] {
 interface NoteOutlineProps {
   headings: HeadingItem[];
   activeLine: number;
-  width?: number;
   onJump: (line: number) => void;
   onClose: () => void;
 }
@@ -66,7 +66,6 @@ interface NoteOutlineProps {
 export function NoteOutline({
   headings,
   activeLine,
-  width = 300,
   onJump,
   onClose,
 }: NoteOutlineProps) {
@@ -99,35 +98,30 @@ export function NoteOutline({
         onClick={onClose}
       />
 
+      {/* Minimalist left-side editorial Table of Contents */}
       <aside
         data-outline="true"
-        style={{ '--right-panel-w': `${width}px` } as React.CSSProperties}
-        className="absolute inset-y-0 right-0 z-30 flex w-72 max-w-[85vw] shrink-0 flex-col border-l border-oc-border bg-oc-sidebar shadow-2xl md:static md:z-auto md:w-[var(--right-panel-w)] md:shadow-none"
+        className="group/outline absolute inset-y-0 left-0 z-30 flex w-64 max-w-[80vw] shrink-0 flex-col bg-oc-sidebar shadow-2xl md:static md:z-auto md:w-52 lg:w-56 md:bg-oc-bg md:shadow-none"
       >
-        {/* Header */}
-        <div className="flex shrink-0 items-center justify-between border-b border-oc-border px-3.5 py-2.5">
-          <div className="flex items-center gap-2 text-xs font-semibold text-oc-text">
-            <ListTree className="h-3.5 w-3.5 text-oc-accent" />
-            <span>{messages.outline.title}</span>
-            <span className="rounded bg-oc-elevated px-1.5 py-0.5 text-[10px] font-medium text-oc-muted tabular-nums">
-              {headings.length}
+        <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-10 pt-6">
+          {/* Eyebrow label + subtle hover close */}
+          <div className="mb-3.5 flex items-center justify-between gap-2">
+            <span className="text-[11px] font-medium tracking-wide text-oc-muted/70">
+              {messages.outline.title}
             </span>
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-md p-1 text-oc-muted/70 opacity-100 transition hover:bg-oc-elevated hover:text-oc-text md:opacity-0 md:group-hover/outline:opacity-100 md:focus-visible:opacity-100"
+              title={messages.outline.closeTitle}
+              aria-label={messages.outline.closeTitle}
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-md p-1 text-oc-muted transition hover:bg-oc-elevated hover:text-oc-text"
-            title={messages.outline.closeTitle}
-            aria-label={messages.outline.closeTitle}
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
-        </div>
 
-        {/* Headings List */}
-        <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2.5">
           {headings.length === 0 ? (
-            <div className="px-3 py-10 text-center text-xs leading-relaxed text-oc-muted">
+            <div className="py-4 text-xs leading-relaxed text-oc-muted/70">
               {messages.outline.emptyLine1}
               <br />
               {messages.outline.emptyLine2Before}{' '}
@@ -137,7 +131,7 @@ export function NoteOutline({
               {messages.outline.emptyLine2After}
             </div>
           ) : (
-            <nav className="space-y-0.5" aria-label={messages.outline.navAria}>
+            <nav className="space-y-2.5" aria-label={messages.outline.navAria}>
               {headings.map((h) => {
                 const indentDepth = Math.max(0, h.level - minLevel);
                 const isActive = h.line === activeHeadingLine;
@@ -151,24 +145,15 @@ export function NoteOutline({
                         onClose();
                       }
                     }}
-                    className={`relative flex w-full items-center gap-1.5 rounded-lg py-1.5 pr-2.5 text-left text-xs transition ${
-                      isActive
-                        ? 'bg-oc-accent/15 font-medium text-oc-accent'
-                        : 'text-oc-muted hover:bg-oc-elevated hover:text-oc-text'
-                    }`}
-                    style={{ paddingLeft: `${10 + indentDepth * 14}px` }}
+                    style={{ paddingLeft: `${indentDepth * 12}px` }}
                     title={t(messages.outline.jumpTitle, { line: h.line, text: h.text })}
+                    className={`block w-full text-left text-[13px] leading-snug transition-colors ${
+                      isActive
+                        ? 'font-semibold text-oc-text'
+                        : 'font-normal text-oc-muted/70 hover:text-oc-text'
+                    }`}
                   >
-                    {isActive && (
-                      <span
-                        className="absolute bottom-1.5 left-1 top-1.5 w-0.5 rounded-full bg-oc-accent"
-                        aria-hidden="true"
-                      />
-                    )}
-                    <span className="truncate">{h.text}</span>
-                    <span className="ml-auto shrink-0 font-mono text-[10px] opacity-55">
-                      H{h.level}
-                    </span>
+                    <span className="line-clamp-2">{h.text}</span>
                   </button>
                 );
               })}
