@@ -293,14 +293,28 @@ func releaseTagFromTitle(title string) string {
 }
 
 var (
-	htmlBlockTagRE = regexp.MustCompile(`(?i)</?(?:p|div|h[1-6]|li|tr|ul|ol|table|thead|tbody|blockquote|pre)[^>]*>`)
-	htmlCellTagRE  = regexp.MustCompile(`(?i)</t[dh]>`)
-	htmlBreakTagRE = regexp.MustCompile(`(?i)<br\s*/?>`)
-	htmlAnyTagRE   = regexp.MustCompile(`<[^>]+>`)
+	htmlHeadingOpenRE  = regexp.MustCompile(`(?i)<h[1-6][^>]*>`)
+	htmlHeadingCloseRE = regexp.MustCompile(`(?i)</h[1-6]>`)
+	htmlListItemOpenRE = regexp.MustCompile(`(?i)<li[^>]*>`)
+	htmlStrongOpenRE   = regexp.MustCompile(`(?i)<(?:strong|b)(?:\s[^>]*)?>`)
+	htmlStrongCloseRE  = regexp.MustCompile(`(?i)</(?:strong|b)>`)
+	htmlCodeOpenRE     = regexp.MustCompile(`(?i)<code(?:\s[^>]*)?>`)
+	htmlCodeCloseRE    = regexp.MustCompile(`(?i)</code>`)
+	htmlBlockTagRE     = regexp.MustCompile(`(?i)</?(?:p|div|li|tr|ul|ol|table|thead|tbody|blockquote|pre)[^>]*>`)
+	htmlCellTagRE      = regexp.MustCompile(`(?i)</t[dh]>`)
+	htmlBreakTagRE     = regexp.MustCompile(`(?i)<br\s*/?>`)
+	htmlAnyTagRE       = regexp.MustCompile(`<[^>]+>`)
 )
 
 func htmlToPlainText(raw string) string {
 	s := htmlBreakTagRE.ReplaceAllString(raw, "\n")
+	s = htmlHeadingOpenRE.ReplaceAllString(s, "\n### ")
+	s = htmlHeadingCloseRE.ReplaceAllString(s, "\n")
+	s = htmlListItemOpenRE.ReplaceAllString(s, "\n- ")
+	s = htmlStrongOpenRE.ReplaceAllString(s, "**")
+	s = htmlStrongCloseRE.ReplaceAllString(s, "**")
+	s = htmlCodeOpenRE.ReplaceAllString(s, "`")
+	s = htmlCodeCloseRE.ReplaceAllString(s, "`")
 	s = htmlBlockTagRE.ReplaceAllString(s, "\n")
 	s = htmlCellTagRE.ReplaceAllString(s, "\t")
 	s = htmlAnyTagRE.ReplaceAllString(s, "")
@@ -310,7 +324,7 @@ func htmlToPlainText(raw string) string {
 	out := make([]string, 0, len(lines))
 	for _, line := range lines {
 		line = strings.Join(strings.Fields(line), " ")
-		if line != "" {
+		if line != "" && line != "-" && line != "###" {
 			out = append(out, line)
 		}
 	}

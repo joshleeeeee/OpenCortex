@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
 import { CheckCircle2, Download, ExternalLink, Loader2, RefreshCw, Sparkles } from 'lucide-react';
 import { useI18n } from '../../i18n';
 import { checkForUpdates, type UpdateCheckResponse } from '../../services/api';
@@ -8,6 +8,76 @@ import {
   openExternalUrl,
 } from '../../services/desktop';
 import { useAppStore } from '../../stores/useAppStore';
+
+function renderInlineNoteTokens(text: string) {
+  const parts = text.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
+  return parts.map((part, idx) => {
+    if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
+      return (
+        <strong key={idx} className="font-semibold text-oc-text">
+          {part.slice(2, -2)}
+        </strong>
+      );
+    }
+    if (part.startsWith('`') && part.endsWith('`') && part.length > 2) {
+      return (
+        <code
+          key={idx}
+          className="rounded bg-oc-elevated px-1 py-0.5 font-mono text-[10px] text-oc-text"
+        >
+          {part.slice(1, -1)}
+        </code>
+      );
+    }
+    return <Fragment key={idx}>{part}</Fragment>;
+  });
+}
+
+function ReleaseNotesView({ notes }: { notes: string }) {
+  const lines = notes
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  return (
+    <div className="max-h-44 space-y-1.5 overflow-y-auto rounded-lg border border-oc-border/70 bg-oc-bg p-3 text-[11px] leading-relaxed text-oc-muted">
+      {lines.map((line, idx) => {
+        const headingMatch = line.match(/^#{1,6}\s+(.+)$/);
+        if (headingMatch) {
+          return (
+            <div
+              key={idx}
+              className={`font-semibold text-oc-text ${idx > 0 ? 'pt-1' : ''}`}
+            >
+              {renderInlineNoteTokens(headingMatch[1])}
+            </div>
+          );
+        }
+        const orderedMatch = line.match(/^(\d+\.)\s+(.+)$/);
+        if (orderedMatch) {
+          return (
+            <div key={idx} className="flex items-start gap-1.5">
+              <span className="shrink-0 font-mono text-[10px] font-semibold text-oc-accent">
+                {orderedMatch[1]}
+              </span>
+              <span className="min-w-0 flex-1">{renderInlineNoteTokens(orderedMatch[2])}</span>
+            </div>
+          );
+        }
+        const bulletMatch = line.match(/^[-*•]\s+(.+)$/);
+        if (bulletMatch) {
+          return (
+            <div key={idx} className="flex items-start gap-1.5">
+              <span className="mt-[6px] h-1 w-1 shrink-0 rounded-full bg-oc-accent" />
+              <span className="min-w-0 flex-1">{renderInlineNoteTokens(bulletMatch[1])}</span>
+            </div>
+          );
+        }
+        return <div key={idx}>{renderInlineNoteTokens(line)}</div>;
+      })}
+    </div>
+  );
+}
 
 export function UpdateCheckerCard() {
   const { messages, t } = useI18n();
@@ -124,11 +194,7 @@ export function UpdateCheckerCard() {
               </span>
             </button>
           </div>
-          {result.releaseNotes && (
-            <div className="max-h-40 overflow-y-auto rounded-lg border border-oc-border/70 bg-oc-bg p-2.5 text-[11px] leading-relaxed text-oc-muted whitespace-pre-wrap">
-              {result.releaseNotes}
-            </div>
-          )}
+          {result.releaseNotes && <ReleaseNotesView notes={result.releaseNotes} />}
           {installNotice && (
             <div className="rounded-lg bg-emerald-500/15 px-2.5 py-1.5 text-[11px] text-emerald-600 dark:text-emerald-300">
               {installNotice}
