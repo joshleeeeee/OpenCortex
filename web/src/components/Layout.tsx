@@ -206,17 +206,24 @@ export function Layout({ children }: { children: ReactNode }) {
       </aside>
 
       {/* Mobile Top Status Bar */}
-      <header className="flex shrink-0 items-center justify-between border-b border-oc-border bg-oc-rail px-4 py-2.5 md:hidden">
-        <span className="font-semibold tracking-tight text-oc-text">OpenCortex</span>
-        <div className="flex items-center gap-1.5">
-          <span className={`flex items-center gap-1 text-xs ${statusColor}`}>
+      <header className="flex shrink-0 items-center justify-between gap-2 border-b border-oc-border bg-oc-rail px-3 py-2 md:hidden">
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="truncate text-sm font-semibold tracking-tight text-oc-text">
+            OpenCortex
+          </span>
+          <span
+            className={`flex shrink-0 items-center ${statusColor}`}
+            title={statusLabel}
+            aria-label={statusLabel}
+          >
             {connectionStatus === 'offline' ? (
               <WifiOff className="h-3.5 w-3.5" />
             ) : (
               <Wifi className="h-3.5 w-3.5" />
             )}
-            {statusLabel}
           </span>
+        </div>
+        <div className="flex shrink-0 items-center gap-1">
           <button
             type="button"
             onClick={toggleLanguage}
@@ -250,11 +257,11 @@ export function Layout({ children }: { children: ReactNode }) {
             <button
               type="button"
               onClick={() => void handleInstallToHome()}
-              className="flex items-center gap-1 rounded-lg bg-oc-accent/15 px-2 py-1 text-[11px] font-medium text-oc-accent hover:bg-oc-accent/25"
+              className="flex shrink-0 items-center justify-center rounded-lg bg-oc-accent/15 p-1.5 text-oc-accent hover:bg-oc-accent/25"
               title={messages.actions.installPwa}
+              aria-label={messages.actions.installPwa}
             >
-              <Smartphone className="h-3.5 w-3.5" />
-              <span>{messages.actions.installPwa}</span>
+              <Smartphone className="h-4 w-4" />
             </button>
           )}
           <button

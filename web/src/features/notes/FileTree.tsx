@@ -14,6 +14,7 @@ import {
   FolderOpen,
   FolderPlus,
   Link2,
+  MoreHorizontal,
   Pencil,
   RefreshCw,
   Trash2,
@@ -515,8 +516,23 @@ export function FileTree({
             <span className="truncate" title={displayName}>{displayName}</span>
           </button>
 
-          {/* Hover actions (take zero width until hovered on desktop; always visible on touch screens) */}
-          <div className="flex shrink-0 items-center md:hidden md:group-hover:flex md:focus-within:flex">
+          {/* Mobile single overflow menu button (keeps filenames readable & avoids accidental deletes) */}
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              const rect = e.currentTarget.getBoundingClientRect();
+              setContextMenu({ x: rect.right, y: rect.bottom + 4, target: node });
+            }}
+            className="flex shrink-0 rounded p-1 text-oc-muted hover:bg-oc-border/70 hover:text-oc-text md:hidden"
+            title={messages.fileTree.renameTitle}
+            aria-label={messages.fileTree.renameTitle}
+          >
+            <MoreHorizontal className="h-3.5 w-3.5" />
+          </button>
+
+          {/* Desktop hover actions (take zero width until hovered) */}
+          <div className="hidden shrink-0 items-center md:group-hover:flex md:focus-within:flex">
             {isFolder && (
               <button
                 type="button"

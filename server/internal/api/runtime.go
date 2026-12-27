@@ -509,8 +509,9 @@ func (rt *AppRuntime) handleLogin(c *gin.Context) {
 		return
 	}
 
-	// Allow authenticating with global password OR static bearer token.
-	validPassword := hash != "" && VerifyPassword(hash, body.Password)
+	// Allow authenticating with global password (tolerating mobile keyboard leading/trailing spaces) OR static bearer token.
+	trimmedPwd := strings.TrimSpace(body.Password)
+	validPassword := hash != "" && (VerifyPassword(hash, body.Password) || (trimmedPwd != body.Password && VerifyPassword(hash, trimmedPwd)))
 	validStatic := staticToken != "" && subtle.ConstantTimeCompare([]byte(body.Password), []byte(staticToken)) == 1
 	if !validPassword && !validStatic {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "incorrect password"})

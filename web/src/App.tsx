@@ -64,6 +64,21 @@ export default function App() {
     void bootstrap();
   }, [bootstrap]);
 
+  // Auto-collapse right overlay panels when entering mobile viewport so content is never obscured.
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia('(max-width: 767px)');
+    const collapseOnMobile = (matches: boolean) => {
+      if (matches) {
+        useAppStore.setState({ rightPanel: 'none', mindmapInspectorOpen: false });
+      }
+    };
+    collapseOnMobile(mq.matches);
+    const onChange = (e: MediaQueryListEvent) => collapseOnMobile(e.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+
   useEffect(() => {
     const rt = (
       window as unknown as {

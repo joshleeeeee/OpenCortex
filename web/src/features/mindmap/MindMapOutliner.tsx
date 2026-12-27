@@ -58,10 +58,25 @@ export function MindMapOutliner({
   const { messages } = useI18n();
   const mw = messages.mindmapWorkspace;
 
-  const inputRefs = useRef<Map<string, HTMLInputElement>>(new Map());
+  const inputRefs = useRef<Map<string, HTMLTextAreaElement>>(new Map());
   const pendingFocusIdRef = useRef<string | null>(null);
 
   const rows = useMemo(() => flattenVisible(sheet.rootTopic), [sheet.rootTopic]);
+
+  const syncTextareaHeight = useCallback((el: HTMLTextAreaElement | null) => {
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${el.scrollHeight}px`;
+  }, []);
+
+  useEffect(() => {
+    inputRefs.current.forEach((el) => syncTextareaHeight(el));
+    const onResize = () => {
+      inputRefs.current.forEach((el) => syncTextareaHeight(el));
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, [rows, syncTextareaHeight]);
 
   const focusNodeInput = useCallback((nodeId: string, toEnd = true) => {
     const el = inputRefs.current.get(nodeId);
@@ -89,7 +104,7 @@ export function MindMapOutliner({
   }, [rows]);
 
   const handleRowKeyDown = (
-    e: React.KeyboardEvent<HTMLInputElement>,
+    e: React.KeyboardEvent<HTMLTextAreaElement>,
     row: FlatRow,
     rowIndex: number
   ) => {
@@ -167,8 +182,8 @@ export function MindMapOutliner({
 
   return (
     <div className="flex h-full w-full flex-col overflow-y-auto bg-oc-bg">
-      <div className="mx-auto w-full max-w-3xl px-6 py-8">
-        <div className="mb-6 rounded-xl border border-oc-border/70 bg-oc-sidebar/60 px-3.5 py-2 text-[11px] text-oc-muted">
+      <div className="mx-auto w-full max-w-3xl px-3 py-4 sm:px-6 sm:py-8">
+        <div className="mb-6 hidden rounded-xl border border-oc-border/70 bg-oc-sidebar/60 px-3.5 py-2 text-[11px] text-oc-muted md:block">
           {mw.outlinerHint}
         </div>
 
@@ -187,9 +202,9 @@ export function MindMapOutliner({
             return (
               <div
                 key={node.id}
-                style={{ paddingLeft: `${isRoot ? 0 : (depth - 1) * 24 + 4}px` }}
+                style={{ paddingLeft: `${isRoot ? 0 : (depth - 1) * 18 + 4}px` }}
                 onClick={() => onSelectNode(node.id)}
-                className={`group rounded-xl px-2.5 py-1.5 transition ${
+                className={`group rounded-xl px-2 py-1.5 transition sm:px-2.5 ${
                   isRoot
                     ? 'mb-4 pb-3 border-b border-oc-border'
                     : isSelected
@@ -197,10 +212,10 @@ export function MindMapOutliner({
                       : 'hover:bg-oc-sidebar/80'
                 }`}
               >
-                <div className="flex items-center gap-2">
+                <div className="flex items-start gap-2">
                   {/* Collapse Chevron / Bullet */}
                   {!isRoot && (
-                    <div className="flex w-5 shrink-0 items-center justify-center">
+                    <div className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center">
                       {hasChildren ? (
                         <button
                           type="button"
@@ -234,17 +249,22 @@ export function MindMapOutliner({
                     </div>
                   )}
 
-                  {/* Editable Title */}
-                  <input
+                  {/* Editable Title (auto-wrapping so long nodes stay readable on mobile) */}
+                  <textarea
                     ref={(el) => {
-                      if (el) inputRefs.current.set(node.id, el);
-                      else inputRefs.current.delete(node.id);
+                      if (el) {
+                        inputRefs.current.set(node.id, el);
+                        syncTextareaHeight(el);
+                      } else {
+                        inputRefs.current.delete(node.id);
+                      }
                     }}
-                    type="text"
+                    rows={1}
                     value={node.title}
                     placeholder={mw.outlinerEmptyNote}
                     onFocus={() => onSelectNode(node.id)}
                     onChange={(e) => {
+                      syncTextareaHeight(e.currentTarget);
                       const nextTitle = e.target.value;
                       const nextRoot = updateNode(sheet.rootTopic, node.id, (n) => {
                         const uniformRich =
@@ -259,7 +279,7 @@ export function MindMapOutliner({
                       onUpdateRoot(nextRoot, 'coalesce', `outliner-title:${node.id}`);
                     }}
                     onKeyDown={(e) => handleRowKeyDown(e, row, idx)}
-                    className={`min-w-0 flex-1 bg-transparent outline-none placeholder:text-oc-muted/60 ${
+                    className={`min-w-0 flex-1 resize-none overflow-hidden whitespace-pre-wrap break-words bg-transparent leading-snug outline-none placeholder:text-oc-muted/60 ${
                       isRoot
                         ? 'text-2xl font-bold tracking-tight text-oc-text'
                         : depth === 1

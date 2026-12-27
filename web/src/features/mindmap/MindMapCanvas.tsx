@@ -3608,13 +3608,13 @@ export const MindMapCanvas = forwardRef<MindMapCanvasHandle, MindMapCanvasProps>
             <Focus className="h-3.5 w-3.5" />
           </button>
 
-          <div className="mx-1 h-4 w-px bg-oc-border" />
+          <div className="mx-1 hidden h-4 w-px bg-oc-border md:block" />
 
-          {/* Wheel Mode Toggle */}
+          {/* Wheel Mode Toggle (desktop only; touch screens pan/pinch directly) */}
           <button
             type="button"
             onClick={onToggleWheelMode}
-            className={`rounded-lg p-1.5 transition ${
+            className={`hidden rounded-lg p-1.5 transition md:inline-flex ${
               wheelMode === 'zoom'
                 ? 'bg-oc-accent/15 text-oc-accent'
                 : 'text-oc-muted hover:bg-oc-elevated hover:text-oc-text'

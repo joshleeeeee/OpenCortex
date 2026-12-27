@@ -185,6 +185,7 @@ export function MindMapPage() {
   const preset = useMemo(() => getThemePreset(activePresetId), [activePresetId]);
 
   const [tree, setTree] = useState<MindMapTreeNode[]>([]);
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [sortMode, setSortMode] = useState<TreeSortMode>('name');
   const [treeFilter, setTreeFilter] = useState('');
   const [refreshing, setRefreshing] = useState(false);
@@ -1228,13 +1229,27 @@ export function MindMapPage() {
         }}
       />
 
-      {/* Left Sidebar Tree */}
-      {!sidebarCollapsed && (
+      {/* Mobile Sidebar Backdrop */}
+      {mobileSidebarOpen && (
+        <div
+          className="fixed inset-0 z-30 bg-black/50 backdrop-blur-[1px] md:hidden"
+          onClick={() => setMobileSidebarOpen(false)}
+        />
+      )}
+
+      {/* Left Sidebar Tree (Desktop persistent + Mobile slide-over drawer) */}
+      {(!sidebarCollapsed || mobileSidebarOpen) && (
         <>
           <aside
             data-mindmap-sidebar="true"
-            style={{ width: `${sidebarWidth}px` }}
-            className="hidden h-full shrink-0 flex-col border-r border-oc-border bg-oc-sidebar md:flex"
+            style={{ '--mm-sidebar-w': `${sidebarWidth}px` } as React.CSSProperties}
+            className={`${
+              mobileSidebarOpen
+                ? 'fixed inset-y-0 left-0 z-40 flex w-72 max-w-[82vw] shadow-2xl'
+                : 'hidden'
+            } ${
+              sidebarCollapsed ? 'md:hidden' : 'md:static md:z-auto md:flex md:w-[var(--mm-sidebar-w)] md:shadow-none'
+            } h-full shrink-0 flex-col border-r border-oc-border bg-oc-sidebar`}
           >
             <div className="shrink-0 border-b border-oc-border p-2.5">
               <div className="relative">
@@ -1267,7 +1282,10 @@ export function MindMapPage() {
                 onSortChange={(s) => void handleSortChange(s)}
                 onRefresh={() => void handleRefresh()}
                 onImportXMind={triggerImportXMind}
-                onSelectFile={(p) => void openMap(p)}
+                onSelectFile={(p) => {
+                  void openMap(p);
+                  setMobileSidebarOpen(false);
+                }}
                 onCreate={handleCreateEntry}
                 onRename={handleRenameEntry}
                 onMove={handleMoveEntry}
@@ -1278,15 +1296,19 @@ export function MindMapPage() {
             </div>
           </aside>
 
-          <ResizeHandle
-            width={sidebarWidth}
-            min={200}
-            max={420}
-            defaultWidth={260}
-            direction="left"
-            onChange={setSidebarWidth}
-            ariaLabel={messages.resize.leftSidebar}
-          />
+          {!sidebarCollapsed && (
+            <div className="hidden h-full md:flex">
+              <ResizeHandle
+                width={sidebarWidth}
+                min={200}
+                max={420}
+                defaultWidth={260}
+                direction="left"
+                onChange={setSidebarWidth}
+                ariaLabel={messages.resize.leftSidebar}
+              />
+            </div>
+          )}
         </>
       )}
 
@@ -1297,9 +1319,18 @@ export function MindMapPage() {
           <div className="flex min-w-0 items-center gap-2">
             <button
               type="button"
-              onClick={toggleSidebar}
+              onClick={() => {
+                if (typeof window !== 'undefined' && window.innerWidth < 768) {
+                  setMobileSidebarOpen((v) => !v);
+                } else {
+                  toggleSidebar();
+                }
+              }}
               className="rounded-lg p-1.5 text-oc-muted hover:bg-oc-elevated hover:text-oc-text"
               title={
+                sidebarCollapsed ? messages.editor.expandSidebarTitle : messages.editor.collapseSidebarTitle
+              }
+              aria-label={
                 sidebarCollapsed ? messages.editor.expandSidebarTitle : messages.editor.collapseSidebarTitle
               }
             >
@@ -1610,7 +1641,7 @@ export function MindMapPage() {
         {/* Bottom Multi-Sheet Tab Bar */}
         {activeDoc && activeSheet && (
           <footer className="flex h-9 shrink-0 items-center justify-between gap-2 border-t border-oc-border bg-oc-sidebar px-2">
-            <div className="flex min-w-0 items-center gap-1 overflow-x-auto">
+            <div className="no-scrollbar flex min-w-0 items-center gap-1 overflow-x-auto">
               {activeDoc.sheets.map((s) => {
                 const isActive = s.id === activeSheet.id;
                 const isEditing = editingSheetId === s.id;

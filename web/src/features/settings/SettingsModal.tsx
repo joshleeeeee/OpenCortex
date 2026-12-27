@@ -448,7 +448,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
             </button>
           </div>
 
-          <nav className="flex gap-1 overflow-x-auto px-3 pb-2.5 md:flex-col md:space-y-0.5 md:overflow-visible md:p-2.5">
+          <nav className="no-scrollbar flex gap-1 overflow-x-auto px-3 pb-2.5 md:flex-col md:space-y-0.5 md:overflow-visible md:p-2.5">
             {NAV_TAB_META.map(({ id, icon: Icon }) => {
               const active = tab === id;
               return (
@@ -861,18 +861,20 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
                                 window.setTimeout(() => setCopiedHostUrl(null), 1500);
                               }}
                               className="flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-[11px] text-oc-muted transition hover:bg-oc-elevated hover:text-oc-text"
+                              title={copied ? st.connHostCopied : st.connHostCopy}
+                              aria-label={copied ? st.connHostCopied : st.connHostCopy}
                             >
                               {copied ? (
                                 <>
-                                  <Check className="h-3 w-3 text-emerald-500" />
-                                  <span className="text-emerald-600 dark:text-emerald-400">
+                                  <Check className="h-3.5 w-3.5 text-emerald-500" />
+                                  <span className="hidden text-emerald-600 dark:text-emerald-400 sm:inline">
                                     {st.connHostCopied}
                                   </span>
                                 </>
                               ) : (
                                 <>
-                                  <Copy className="h-3 w-3" />
-                                  <span>{st.connHostCopy}</span>
+                                  <Copy className="h-3.5 w-3.5" />
+                                  <span className="hidden sm:inline">{st.connHostCopy}</span>
                                 </>
                               )}
                             </button>

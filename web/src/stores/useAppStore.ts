@@ -150,10 +150,20 @@ function readSidebarCollapsed(): boolean {
   return readStorage(STORAGE_SIDEBAR_COLLAPSED) === 'true';
 }
 
+function isMobileViewport(): boolean {
+  return typeof window !== 'undefined' && window.innerWidth < 768;
+}
+
 function readRightPanel(): RightPanel {
+  if (isMobileViewport()) return 'none';
   const raw = readStorage(STORAGE_RIGHT_PANEL);
   if (raw === 'outline' || raw === 'cheatsheet' || raw === 'none') return raw;
   return 'outline';
+}
+
+function readMindmapInspectorOpen(): boolean {
+  if (isMobileViewport()) return false;
+  return readStorage(STORAGE_MM_INSPECTOR_OPEN) !== 'false';
 }
 
 function clamp(value: number, min: number, max: number): number {
@@ -356,7 +366,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   rightPanelWidth: readPanelWidth(STORAGE_RIGHT_PANEL_WIDTH, 300, 220, 480),
   mindmapSidebarCollapsed: readStorage(STORAGE_MM_SIDEBAR_COLLAPSED) === 'true',
   mindmapSidebarWidth: readPanelWidth(STORAGE_MM_SIDEBAR_WIDTH, 260, 200, 420),
-  mindmapInspectorOpen: readStorage(STORAGE_MM_INSPECTOR_OPEN) !== 'false',
+  mindmapInspectorOpen: readMindmapInspectorOpen(),
   mindmapInspectorWidth: readPanelWidth(STORAGE_MM_INSPECTOR_WIDTH, 300, 240, 440),
   mindmapWheelMode: readStorage(STORAGE_MM_WHEEL_MODE) === 'zoom' ? 'zoom' : 'pan',
   setActiveTab: (activeTab) => {

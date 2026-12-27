@@ -2617,51 +2617,54 @@ export function NoteEditor({
             <button
               type="button"
               onClick={() => setEditorMode('reading')}
-              className={`flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium transition ${
+              className={`flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium transition sm:px-2.5 ${
                 editorMode === 'reading'
                   ? 'bg-oc-bg text-oc-accent shadow-sm'
                   : 'text-oc-muted hover:text-oc-text'
               }`}
               title={messages.editor.modeReadingTitle}
+              aria-label={messages.editor.modeReading}
               aria-pressed={editorMode === 'reading'}
             >
               <BookOpen className="h-3.5 w-3.5" />
-              <span>{messages.editor.modeReading}</span>
+              <span className="hidden sm:inline">{messages.editor.modeReading}</span>
             </button>
             <button
               type="button"
               onClick={() => setEditorMode('live')}
-              className={`flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium transition ${
+              className={`flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium transition sm:px-2.5 ${
                 editorMode === 'live'
                   ? 'bg-oc-bg text-oc-accent shadow-sm'
                   : 'text-oc-muted hover:text-oc-text'
               }`}
               title={messages.editor.modeLiveTitle}
+              aria-label={messages.editor.modeLive}
               aria-pressed={editorMode === 'live'}
             >
               <Eye className="h-3.5 w-3.5" />
-              <span>{messages.editor.modeLive}</span>
+              <span className="hidden sm:inline">{messages.editor.modeLive}</span>
             </button>
             <button
               type="button"
               onClick={() => setEditorMode('source')}
-              className={`flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium transition ${
+              className={`flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium transition sm:px-2.5 ${
                 editorMode === 'source'
                   ? 'bg-oc-bg text-oc-accent shadow-sm'
                   : 'text-oc-muted hover:text-oc-text'
               }`}
               title={messages.editor.modeSourceTitle}
+              aria-label={messages.editor.modeSource}
               aria-pressed={editorMode === 'source'}
             >
               <Code2 className="h-3.5 w-3.5" />
-              <span>{messages.editor.modeSource}</span>
+              <span className="hidden sm:inline">{messages.editor.modeSource}</span>
             </button>
           </div>
         </div>
       </header>
 
       {/* Compact Quick Formatting Bar */}
-      <div className="flex shrink-0 items-center gap-0.5 overflow-x-auto border-b border-oc-border bg-oc-sidebar/65 px-3 py-1 text-oc-muted">
+      <div className="no-scrollbar flex shrink-0 items-center gap-0.5 overflow-x-auto border-b border-oc-border bg-oc-sidebar/65 px-3 py-1 text-oc-muted">
         {editorMode !== 'reading' && (
           <>
         <button
@@ -2777,10 +2780,11 @@ export function NoteEditor({
                 : 'hover:bg-oc-elevated hover:text-oc-text'
             }`}
             title={messages.editor.outlineTitle}
+            aria-label={messages.editor.outline}
             aria-pressed={rightPanel === 'outline'}
           >
             <ListTree className="h-3.5 w-3.5 shrink-0" />
-            <span>{messages.editor.outline}</span>
+            <span className="hidden sm:inline">{messages.editor.outline}</span>
           </button>
 
           <button
@@ -2792,10 +2796,11 @@ export function NoteEditor({
                 : 'hover:bg-oc-elevated hover:text-oc-text'
             }`}
             title={messages.editor.cheatsheetTitle}
+            aria-label={messages.editor.cheatsheet}
             aria-pressed={rightPanel === 'cheatsheet'}
           >
             <BookOpen className="h-3.5 w-3.5 shrink-0" />
-            <span>{messages.editor.cheatsheet}</span>
+            <span className="hidden sm:inline">{messages.editor.cheatsheet}</span>
           </button>
         </div>
       </div>

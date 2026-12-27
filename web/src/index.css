@@ -82,6 +82,16 @@ body,
   }
 }
 
+/* Hide scrollbar while keeping touch/wheel horizontal scrolling smooth */
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
 /* CodeMirror 6 Obsidian-style Live Preview styles (driven by --oc-* tokens) */
 .oc-cm-h1,
 .oc-cm-h1 *,
