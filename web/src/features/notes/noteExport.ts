@@ -599,14 +599,20 @@ function buildFullHtmlDocument(
   title: string,
   bodyHtml: string,
   preset: ThemePreset,
-  forPrint: boolean
+  forPrint: boolean,
+  includeWatermark = false
 ): string {
   const styles = buildExportStyles(preset, forPrint);
   const dateStr = new Date().toLocaleDateString();
   const hasTopH1 = /^\s*<h1\b/i.test(bodyHtml);
   const headerBlock = hasTopH1
     ? ''
-    : `<h1 class="oc-exp-doc-title">${escapeHtml(title)}</h1><div class="oc-exp-doc-meta">OpenCortex · ${escapeHtml(dateStr)}</div>`;
+    : `<h1 class="oc-exp-doc-title">${escapeHtml(title)}</h1>${
+        includeWatermark ? `<div class="oc-exp-doc-meta">OpenCortex · ${escapeHtml(dateStr)}</div>` : ''
+      }`;
+  const footerBlock = includeWatermark
+    ? `<div class="oc-exp-footer"><span>OpenCortex</span><span>${escapeHtml(dateStr)}</span></div>`
+    : '';
 
   return `<!DOCTYPE html>
 <html xmlns="http://www.w3.org/1999/xhtml">
@@ -619,7 +625,7 @@ function buildFullHtmlDocument(
 <div class="oc-exp-root">
 ${headerBlock}
 ${bodyHtml}
-<div class="oc-exp-footer"><span>OpenCortex</span><span>${escapeHtml(dateStr)}</span></div>
+${footerBlock}
 </div>
 </body>
 </html>`;
@@ -643,7 +649,8 @@ export async function exportNoteAsLongPng(
   title: string,
   markdown: string,
   preset: ThemePreset,
-  lang: ResolvedLanguage
+  lang: ResolvedLanguage,
+  includeWatermark = false
 ): Promise<void> {
   const bodyHtml = await renderMarkdownBodyHtml(markdown, preset, lang, false);
   const styles = buildExportStyles(preset, false);
@@ -651,10 +658,15 @@ export async function exportNoteAsLongPng(
   const hasTopH1 = /^\s*<h1\b/i.test(bodyHtml);
   const headerBlock = hasTopH1
     ? ''
-    : `<h1 class="oc-exp-doc-title">${escapeHtml(title)}</h1><div class="oc-exp-doc-meta">OpenCortex · ${escapeHtml(dateStr)}</div>`;
+    : `<h1 class="oc-exp-doc-title">${escapeHtml(title)}</h1>${
+        includeWatermark ? `<div class="oc-exp-doc-meta">OpenCortex · ${escapeHtml(dateStr)}</div>` : ''
+      }`;
+  const footerBlock = includeWatermark
+    ? `<div class="oc-exp-footer"><span>OpenCortex</span><span>${escapeHtml(dateStr)}</span></div>`
+    : '';
 
   const targetWidth = 860;
-  const innerHtml = `<div class="oc-exp-root">${headerBlock}${bodyHtml}<div class="oc-exp-footer"><span>OpenCortex</span><span>${escapeHtml(dateStr)}</span></div></div>`;
+  const innerHtml = `<div class="oc-exp-root">${headerBlock}${bodyHtml}${footerBlock}</div>`;
 
   // Measure rendered height offscreen
   const host = document.createElement('div');
@@ -739,10 +751,11 @@ export async function exportNoteAsPdf(
   title: string,
   markdown: string,
   preset: ThemePreset,
-  lang: ResolvedLanguage
+  lang: ResolvedLanguage,
+  includeWatermark = false
 ): Promise<void> {
   const bodyHtml = await renderMarkdownBodyHtml(markdown, preset, lang, true);
-  const fullHtml = buildFullHtmlDocument(title || 'note', bodyHtml, preset, true);
+  const fullHtml = buildFullHtmlDocument(title || 'note', bodyHtml, preset, true, includeWatermark);
 
   const iframe = document.createElement('iframe');
   iframe.style.position = 'fixed';

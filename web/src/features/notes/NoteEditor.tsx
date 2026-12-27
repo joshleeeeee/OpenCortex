@@ -476,9 +476,11 @@ function buildLayoutExtension(
   lang: ResolvedLanguage,
   presetId: ThemePresetId,
   onOpenImage: (url: string, alt: string) => void,
-  onLinkHover: (payload: LinkHoverPayload | null) => void
+  onLinkHover: (payload: LinkHoverPayload | null) => void,
+  zenMode = false
 ) {
-  const maxWidth = maxWidthFor(width, mode);
+  const effectiveWidth: EditorWidth = zenMode && width === 'full' ? 'standard' : width;
+  const maxWidth = maxWidthFor(effectiveWidth, mode);
 
   if (mode === 'source') {
     return [
@@ -494,6 +496,8 @@ function buildLayoutExtension(
         },
         '.cm-content': {
           maxWidth,
+          width: '100%',
+          margin: zenMode ? '0 auto' : '0',
           padding: '0 24px 0 12px',
         },
         '.cm-gutters': {
@@ -527,7 +531,8 @@ function buildLayoutExtension(
       },
       '.cm-content': {
         maxWidth,
-        margin: width === 'full' ? '0' : '0 auto',
+        width: '100%',
+        margin: effectiveWidth === 'full' ? '0' : '0 auto',
         padding: '0 28px',
       },
     }),
@@ -574,6 +579,8 @@ export function NoteEditor({
   const zenMode = useAppStore((s) => s.zenMode);
   const setZenMode = useAppStore((s) => s.setZenMode);
   const toggleZenMode = useAppStore((s) => s.toggleZenMode);
+  const exportWatermark = useAppStore((s) => s.exportWatermark);
+  const toggleExportWatermark = useAppStore((s) => s.toggleExportWatermark);
   const { messages, resolvedLanguage, t: fmt } = useI18n();
 
   const hostRef = useRef<HTMLDivElement | null>(null);
@@ -1659,7 +1666,8 @@ export function NoteEditor({
               store.resolvedLanguage,
               store.activePresetId,
               (url, alt) => onOpenImageRef.current(url, alt),
-              (payload) => handleLinkHoverRef.current(payload)
+              (payload) => handleLinkHoverRef.current(payload),
+              store.zenMode
             )
           ),
           Prec.highest(
@@ -2199,7 +2207,8 @@ export function NoteEditor({
             resolvedLanguage,
             activePresetId,
             (url, alt) => onOpenImageRef.current(url, alt),
-            (payload) => handleLinkHoverRef.current(payload)
+            (payload) => handleLinkHoverRef.current(payload),
+            zenMode
           )
         ),
         localeCompartmentRef.current.reconfigure([
@@ -2208,7 +2217,7 @@ export function NoteEditor({
         ]),
       ],
     });
-  }, [editorMode, editorWidth, editorFontSize, resolvedLanguage, activePresetId, messages.editor]);
+  }, [editorMode, editorWidth, editorFontSize, resolvedLanguage, activePresetId, zenMode, messages.editor]);
 
   // Reconfigure CodeMirror theme live on preset / fontSize change
   useEffect(() => {
@@ -2304,7 +2313,8 @@ export function NoteEditor({
         title || 'note',
         text,
         getThemePreset(activePresetId),
-        resolvedLanguage
+        resolvedLanguage,
+        useAppStore.getState().exportWatermark
       );
     } catch (err) {
       setUploadError(err instanceof Error ? err.message : messages.editor.exportFailed);
@@ -2323,7 +2333,8 @@ export function NoteEditor({
         title || 'note',
         text,
         getThemePreset(activePresetId),
-        resolvedLanguage
+        resolvedLanguage,
+        useAppStore.getState().exportWatermark
       );
     } catch (err) {
       setUploadError(err instanceof Error ? err.message : messages.editor.exportFailed);
@@ -2398,12 +2409,12 @@ export function NoteEditor({
         }}
       />
 
-      {/* Floating Exit Zen Mode pill */}
+      {/* Floating Exit Zen Mode pill (positioned inside editor below TitleBar) */}
       {zenMode && (
         <button
           type="button"
           onClick={() => setZenMode(false)}
-          className="fixed right-4 top-3 z-40 flex items-center gap-1.5 rounded-full border border-oc-border bg-oc-bg/85 px-3 py-1.5 text-xs text-oc-muted opacity-40 shadow-md backdrop-blur transition hover:opacity-100 hover:text-oc-text"
+          className="absolute right-5 top-4 z-40 flex items-center gap-1.5 rounded-full border border-oc-border bg-oc-bg/90 px-3 py-1.5 text-xs text-oc-muted opacity-55 shadow-md backdrop-blur transition hover:opacity-100 hover:text-oc-text"
           title={messages.editor.exitZenMode}
         >
           <Minimize2 className="h-3.5 w-3.5" />
@@ -2584,6 +2595,16 @@ export function NoteEditor({
                   <FileDown className="h-3.5 w-3.5 text-oc-muted" />
                   <span>{messages.editor.exportPdf}</span>
                 </button>
+                <div className="my-1 h-px bg-oc-border" />
+                <label className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-[11px] text-oc-muted select-none transition hover:bg-oc-elevated hover:text-oc-text">
+                  <input
+                    type="checkbox"
+                    checked={exportWatermark}
+                    onChange={toggleExportWatermark}
+                    className="h-3.5 w-3.5 rounded accent-oc-accent"
+                  />
+                  <span>{messages.editor.exportWatermark}</span>
+                </label>
               </div>
             )}
           </div>

@@ -10,6 +10,7 @@ import {
   Wifi,
   WifiOff,
 } from 'lucide-react';
+import { AppLogo } from './AppLogo';
 import { SettingsModal } from '../features/settings/SettingsModal';
 import { useI18n } from '../i18n';
 import { type AppTab, useAppStore } from '../stores/useAppStore';
@@ -71,13 +72,7 @@ export function Layout({ children }: { children: ReactNode }) {
       <>
       <aside className="hidden w-16 shrink-0 flex-col items-center justify-between border-r border-oc-border bg-oc-rail py-4 md:flex">
         <div className="flex flex-col items-center gap-2">
-          <img
-            src="/appicon.png"
-            alt="OpenCortex"
-            title="OpenCortex"
-            className="mb-4 h-10 w-10 rounded-xl object-contain shadow-sm"
-            draggable={false}
-          />
+          <AppLogo className="mb-4 h-10 w-10 rounded-xl" title="OpenCortex" />
           {NAV_ITEMS.map(({ id, labelKey, icon: Icon }) => {
             const label = messages.nav[labelKey];
             const active = activeTab === id;

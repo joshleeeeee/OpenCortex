@@ -28,6 +28,7 @@ import {
   X,
 } from 'lucide-react';
 import { checkHealth, verifyAuth } from '../../services/api';
+import { AppLogo } from '../../components/AppLogo';
 import { isDesktopApp, openExternalUrl } from '../../services/desktop';
 import { type LanguageMode, useI18n } from '../../i18n';
 import {
@@ -1041,12 +1042,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
             {tab === 'about' && (
               <div className="space-y-5">
                 <div className="flex items-center gap-4 rounded-xl border border-oc-border bg-oc-sidebar/50 p-4">
-                  <img
-                    src="/appicon.png"
-                    alt="OpenCortex"
-                    className="h-12 w-12 shrink-0 rounded-2xl object-contain shadow-sm"
-                    draggable={false}
-                  />
+                  <AppLogo className="h-12 w-12 shrink-0 rounded-2xl" />
                   <div>
                     <h4 className="text-sm font-semibold text-oc-text">OpenCortex</h4>
                     <p className="mt-0.5 text-xs text-oc-muted">{st.aboutTagline}</p>

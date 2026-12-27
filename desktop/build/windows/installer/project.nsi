@@ -1,5 +1,10 @@
 Unicode true
 
+# Default to per-user install (%LOCALAPPDATA%\Programs\OpenCortex) like VS Code / Cursor:
+# no UAC prompt needed and enables 1-second in-place self-replace updates.
+!define REQUEST_EXECUTION_LEVEL "user"
+!define WAILS_INSTALL_SCOPE "user"
+
 !include "wails_tools.nsh"
 
 # The version information for these two must consist of 4 parts

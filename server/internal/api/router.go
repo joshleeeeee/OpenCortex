@@ -65,10 +65,12 @@ func NewRouterWithRuntime(rt *AppRuntime) *gin.Engine {
 		})
 	})
 
-	// System bootstrap, preferences, vault switching & update check
+	// System bootstrap, preferences, vault switching/migration/export & update check
 	apiGroup.GET("/system/status", rt.handleSystemStatus)
 	apiGroup.POST("/system/setup", rt.handleSetup)
 	apiGroup.POST("/system/vault", rt.handleSwitchVault)
+	apiGroup.POST("/system/vault/migrate", rt.handleMigrateVault)
+	apiGroup.GET("/system/vault/export", rt.handleExportVault)
 	apiGroup.PUT("/system/preferences", rt.handlePreferences)
 	apiGroup.GET("/system/update-check", rt.updater.handleCheck)
 

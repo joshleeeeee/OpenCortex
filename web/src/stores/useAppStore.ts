@@ -49,6 +49,7 @@ const STORAGE_MM_CODE_THEME = 'opencortex.mindmapCodeTheme';
 const STORAGE_MM_CODE_TAB_SIZE = 'opencortex.mindmapCodeTabSize';
 const STORAGE_MM_CODE_LINE_NUMBERS = 'opencortex.mindmapCodeLineNumbers';
 const STORAGE_UI_ZOOM = 'opencortex.uiZoom';
+const STORAGE_EXPORT_WATERMARK = 'opencortex.exportWatermark';
 
 const UI_ZOOM_MIN = 0.8;
 const UI_ZOOM_MAX = 1.5;
@@ -244,6 +245,9 @@ interface AppState {
   mindmapCodeTabSize: 2 | 4 | 8;
   mindmapCodeLineNumbers: boolean;
   uiZoom: number;
+  exportWatermark: boolean;
+  setExportWatermark: (enabled: boolean) => void;
+  toggleExportWatermark: () => void;
   zenMode: boolean;
   setZenMode: (enabled: boolean) => void;
   toggleZenMode: () => void;
@@ -296,6 +300,16 @@ export const useAppStore = create<AppState>((set, get) => ({
   mindmapCodeTabSize: readCodeTabSize(),
   mindmapCodeLineNumbers: readStorage(STORAGE_MM_CODE_LINE_NUMBERS) !== 'false',
   uiZoom: initialUiZoom,
+  exportWatermark: readStorage(STORAGE_EXPORT_WATERMARK) === 'true',
+  setExportWatermark: (enabled) => {
+    writeStorage(STORAGE_EXPORT_WATERMARK, enabled ? 'true' : 'false');
+    set({ exportWatermark: enabled });
+  },
+  toggleExportWatermark: () => {
+    const next = !get().exportWatermark;
+    writeStorage(STORAGE_EXPORT_WATERMARK, next ? 'true' : 'false');
+    set({ exportWatermark: next });
+  },
   zenMode: false,
   setZenMode: (enabled) => set({ zenMode: enabled }),
   toggleZenMode: () => set((s) => ({ zenMode: !s.zenMode })),

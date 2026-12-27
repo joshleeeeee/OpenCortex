@@ -34,6 +34,7 @@ func NewApp(srv *opencortex.Instance) *App {
 
 func (a *App) OnStartup(ctx context.Context) {
 	a.ctx = ctx
+	go cleanupOldExecutable()
 	go a.startTray()
 }
 
@@ -320,7 +321,161 @@ func (a *App) RevealInFileExplorer(scope string, relPath string) error {
 	return cmd.Start()
 }
 
-// DownloadAndInstallUpdate downloads an official GitHub release installer and launches it.
+// cleanupOldExecutable removes leftover .old binary from a previous Windows self-replace update.
+func cleanupOldExecutable() {
+	if goruntime.GOOS != "windows" {
+		return
+	}
+	exePath, err := os.Executable()
+	if err != nil || exePath == "" {
+		return
+	}
+	_ = os.Remove(exePath + ".old")
+}
+
+func isDirWritable(dir string) bool {
+	f, err := os.CreateTemp(dir, ".oc-write-check-*")
+	if err != nil {
+		return false
+	}
+	name := f.Name()
+	_ = f.Close()
+	_ = os.Remove(name)
+	return true
+}
+
+func downloadURLToFile(rawURL string, destPath string) error {
+	client := &http.Client{Timeout: 5 * time.Minute}
+	res, err := client.Get(rawURL)
+	if err != nil {
+		return fmt.Errorf("download failed: %w", err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return fmt.Errorf("download returned HTTP %d", res.StatusCode)
+	}
+
+	out, err := os.Create(destPath)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, res.Body); err != nil {
+		_ = out.Close()
+		_ = os.Remove(destPath)
+		return err
+	}
+	if err := out.Close(); err != nil {
+		_ = os.Remove(destPath)
+		return err
+	}
+	return nil
+}
+
+func isValidWindowsPE(path string) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	var hdr [2]byte
+	if _, err := io.ReadFull(f, hdr[:]); err != nil {
+		return false
+	}
+	return hdr[0] == 'M' && hdr[1] == 'Z'
+}
+
+// tryWindowsSelfReplace downloads the portable single-file desktop binary and swaps it in-place
+// with zero installer wizard and zero UAC prompts when the executable directory is user-writable.
+func (a *App) tryWindowsSelfReplace(exePath string, rawURL string) error {
+	portableURL := rawURL
+	if strings.Contains(portableURL, "-windows-setup-") {
+		portableURL = strings.Replace(portableURL, "-windows-setup-", "-windows-desktop-", 1)
+	}
+
+	newPath := exePath + ".new"
+	oldPath := exePath + ".old"
+	_ = os.Remove(newPath)
+
+	if err := downloadURLToFile(portableURL, newPath); err != nil {
+		return err
+	}
+	if !isValidWindowsPE(newPath) {
+		_ = os.Remove(newPath)
+		return errors.New("downloaded binary is not a valid Windows executable")
+	}
+
+	_ = os.Remove(oldPath)
+	if err := os.Rename(exePath, oldPath); err != nil {
+		_ = os.Remove(newPath)
+		return err
+	}
+	if err := os.Rename(newPath, exePath); err != nil {
+		// Roll back so the installation is never left broken.
+		_ = os.Rename(oldPath, exePath)
+		_ = os.Remove(newPath)
+		return err
+	}
+
+	if err := exec.Command(exePath).Start(); err != nil {
+		return fmt.Errorf("failed to relaunch updated app: %w", err)
+	}
+	go func() {
+		time.Sleep(350 * time.Millisecond)
+		a.quitApp()
+	}()
+	return nil
+}
+
+// launchSilentWindowsInstaller runs the NSIS installer with /S after this process exits
+// and automatically relaunches OpenCortex once installation finishes.
+func (a *App) launchSilentWindowsInstaller(installerPath string, currentExe string) error {
+	tmpDir := filepath.Dir(installerPath)
+	scriptPath := filepath.Join(tmpDir, "apply-update.ps1")
+	pid := os.Getpid()
+	esc := func(s string) string { return strings.ReplaceAll(s, "'", "''") }
+
+	script := fmt.Sprintf(`$ErrorActionPreference = 'SilentlyContinue'
+Wait-Process -Id %d -Timeout 15
+Start-Sleep -Milliseconds 400
+$p = Start-Process -FilePath '%s' -ArgumentList '/S' -Wait -PassThru
+$candidates = @(
+  '%s',
+  (Join-Path $env:LOCALAPPDATA 'Programs\OpenCortex\OpenCortex.exe'),
+  (Join-Path $env:ProgramFiles 'OpenCortex\OpenCortex.exe')
+)
+foreach ($exe in $candidates) {
+  if ($exe -and (Test-Path $exe)) {
+    Start-Process -FilePath $exe
+    break
+  }
+}
+Remove-Item -LiteralPath '%s' -Force
+`, pid, esc(installerPath), esc(currentExe), esc(scriptPath))
+
+	if err := os.WriteFile(scriptPath, []byte(script), 0o600); err != nil {
+		return err
+	}
+
+	cmd := exec.Command(
+		"powershell.exe",
+		"-NoProfile",
+		"-WindowStyle", "Hidden",
+		"-ExecutionPolicy", "Bypass",
+		"-File", scriptPath,
+	)
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("failed to launch silent updater: %w", err)
+	}
+	go func() {
+		time.Sleep(400 * time.Millisecond)
+		a.quitApp()
+	}()
+	return nil
+}
+
+// DownloadAndInstallUpdate downloads an official GitHub release and applies it seamlessly:
+// on Windows, performs an in-place single-binary self-replace when writable, or falls back to
+// a silent NSIS (/S) upgrade + auto-relaunch when installed in a protected folder.
 func (a *App) DownloadAndInstallUpdate(rawURL string, filename string) error {
 	parsed, err := url.Parse(rawURL)
 	if err != nil || parsed.Scheme != "https" {
@@ -336,39 +491,47 @@ func (a *App) DownloadAndInstallUpdate(rawURL string, filename string) error {
 		return errors.New("invalid installer filename")
 	}
 
+	if goruntime.GOOS == "windows" {
+		if exePath, exeErr := os.Executable(); exeErr == nil && exePath != "" {
+			if isDirWritable(filepath.Dir(exePath)) {
+				if err := a.tryWindowsSelfReplace(exePath, parsed.String()); err == nil {
+					return nil
+				} else {
+					log.Printf("in-place self-replace skipped, falling back to silent installer: %v", err)
+				}
+			}
+		}
+	}
+
 	tmpDir := filepath.Join(os.TempDir(), "opencortex-update")
 	if err := os.MkdirAll(tmpDir, 0o755); err != nil {
 		return err
 	}
 	targetPath := filepath.Join(tmpDir, safeName)
 
-	client := &http.Client{Timeout: 5 * time.Minute}
-	res, err := client.Get(parsed.String())
-	if err != nil {
-		return fmt.Errorf("download failed: %w", err)
-	}
-	defer res.Body.Close()
-	if res.StatusCode != http.StatusOK {
-		return fmt.Errorf("download returned HTTP %d", res.StatusCode)
-	}
-
-	out, err := os.Create(targetPath)
-	if err != nil {
-		return err
-	}
-	if _, err := io.Copy(out, res.Body); err != nil {
-		_ = out.Close()
-		return err
-	}
-	if err := out.Close(); err != nil {
+	if err := downloadURLToFile(parsed.String(), targetPath); err != nil {
 		return err
 	}
 
 	// Launch installer detached, then exit current process so files can be overwritten.
+	if goruntime.GOOS == "windows" {
+		exePath, _ := os.Executable()
+		if err := a.launchSilentWindowsInstaller(targetPath, exePath); err == nil {
+			return nil
+		}
+		// Fallback to interactive installer if PowerShell launch failed.
+		if err := exec.Command("cmd", "/c", "start", "", targetPath).Start(); err != nil {
+			return fmt.Errorf("failed to launch installer: %w", err)
+		}
+		go func() {
+			time.Sleep(600 * time.Millisecond)
+			a.quitApp()
+		}()
+		return nil
+	}
+
 	var cmd *exec.Cmd
 	switch goruntime.GOOS {
-	case "windows":
-		cmd = exec.Command("cmd", "/c", "start", "", targetPath)
 	case "darwin":
 		cmd = exec.Command("open", targetPath)
 	default:
