@@ -997,6 +997,18 @@ class TableWidget extends WidgetType {
   }
 }
 
+function parseImageAlt(rawAlt: string): { caption: string; width: number | null } {
+  const match = rawAlt.match(/^(.*?)\|(\d{2,4})$/);
+  if (!match) {
+    return { caption: rawAlt, width: null };
+  }
+  const w = parseInt(match[2], 10);
+  if (!Number.isFinite(w) || w < 60 || w > 2400) {
+    return { caption: rawAlt, width: null };
+  }
+  return { caption: match[1].trim(), width: w };
+}
+
 class ImageWidget extends WidgetType {
   constructor(
     private readonly rawUrl: string,
@@ -1004,7 +1016,8 @@ class ImageWidget extends WidgetType {
     private readonly nodeFrom: number,
     private readonly nodeTo: number,
     private readonly onOpenImage: (url: string, alt: string) => void,
-    private readonly uiLang: ResolvedLanguage
+    private readonly uiLang: ResolvedLanguage,
+    private readonly readOnly = false
   ) {
     super();
   }
@@ -1014,49 +1027,136 @@ class ImageWidget extends WidgetType {
       this.alt === other.alt &&
       this.nodeFrom === other.nodeFrom &&
       this.nodeTo === other.nodeTo &&
-      this.uiLang === other.uiLang
+      this.uiLang === other.uiLang &&
+      this.readOnly === other.readOnly
     );
   }
   toDOM(view: EditorView): HTMLElement {
     const lp = getMessages(this.uiLang).livePreview;
+    const { caption, width } = parseImageAlt(this.alt);
+
     const wrapper = document.createElement('span');
     wrapper.className = 'oc-cm-image-wrap';
     wrapper.dataset.nodeFrom = String(this.nodeFrom);
     wrapper.dataset.nodeTo = String(this.nodeTo);
     wrapper.dataset.rawUrl = this.rawUrl;
 
-    const editBtn = document.createElement('button');
-    editBtn.type = 'button';
-    editBtn.className = 'oc-cm-media-edit-btn';
-    editBtn.textContent = lp.editSource;
-    editBtn.addEventListener('mousedown', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      view.dispatch({ selection: { anchor: this.nodeFrom } });
-      view.focus();
-    });
-    wrapper.appendChild(editBtn);
+    const frame = document.createElement('span');
+    frame.className = 'oc-cm-image-frame';
+
+    if (!this.readOnly) {
+      const editBtn = document.createElement('button');
+      editBtn.type = 'button';
+      editBtn.className = 'oc-cm-media-edit-btn';
+      editBtn.textContent = lp.editSource;
+      editBtn.addEventListener('mousedown', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        view.dispatch({ selection: { anchor: this.nodeFrom } });
+        view.focus();
+      });
+      frame.appendChild(editBtn);
+    }
 
     const resolved = resolveAssetUrl(this.rawUrl);
     const img = document.createElement('img');
     img.src = resolved;
-    img.alt = this.alt;
+    img.alt = caption;
     img.loading = 'lazy';
     img.className = 'oc-cm-image';
-    img.title = this.alt
-      ? formatMessage(lp.imageZoomHintWithAlt, { alt: this.alt })
+    if (width !== null) {
+      img.style.width = `${width}px`;
+      img.style.maxHeight = 'none';
+    }
+    img.title = caption
+      ? formatMessage(lp.imageZoomHintWithAlt, { alt: caption })
       : lp.imageZoomHint;
+
+    let suppressNextClick = false;
     img.addEventListener('click', (e) => {
+      if (suppressNextClick) {
+        suppressNextClick = false;
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
       e.preventDefault();
       e.stopPropagation();
-      this.onOpenImage(resolved, this.alt);
+      this.onOpenImage(resolved, caption);
     });
+    frame.appendChild(img);
 
-    wrapper.appendChild(img);
-    if (this.alt) {
+    if (!this.readOnly) {
+      const widthBadge = document.createElement('span');
+      widthBadge.className = 'oc-cm-image-width-badge';
+      frame.appendChild(widthBadge);
+
+      const handle = document.createElement('span');
+      handle.className = 'oc-cm-image-resize-handle';
+      handle.title = lp.resizeImageHint;
+
+      const commitWidth = (nextWidth: number | null) => {
+        if (this.nodeFrom < 0 || this.nodeTo > view.state.doc.length) return;
+        const nextAlt = nextWidth !== null ? (caption ? `${caption}|${nextWidth}` : `|${nextWidth}`) : caption;
+        const replacement = `![${nextAlt}](${this.rawUrl})`;
+        view.dispatch({
+          changes: { from: this.nodeFrom, to: this.nodeTo, insert: replacement },
+        });
+      };
+
+      handle.addEventListener('dblclick', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        commitWidth(null);
+      });
+
+      handle.addEventListener('mousedown', (e) => {
+        if (e.button !== 0) return;
+        e.preventDefault();
+        e.stopPropagation();
+
+        const z = getEffectiveUiZoom();
+        const startX = e.clientX;
+        const startWidth = img.getBoundingClientRect().width / z;
+        const maxWidth = Math.max(240, (view.contentDOM.getBoundingClientRect().width / z) - 56);
+        let latestWidth = Math.round(startWidth);
+
+        wrapper.classList.add('is-resizing');
+        widthBadge.textContent = `${latestWidth}px`;
+
+        const onMove = (me: MouseEvent) => {
+          const dx = (me.clientX - startX) / z;
+          latestWidth = Math.round(Math.min(maxWidth, Math.max(120, startWidth + dx)));
+          img.style.width = `${latestWidth}px`;
+          img.style.maxHeight = 'none';
+          widthBadge.textContent = `${latestWidth}px`;
+        };
+
+        const onUp = () => {
+          window.removeEventListener('mousemove', onMove);
+          window.removeEventListener('mouseup', onUp);
+          wrapper.classList.remove('is-resizing');
+          suppressNextClick = true;
+          window.setTimeout(() => {
+            suppressNextClick = false;
+          }, 100);
+          if (Math.abs(latestWidth - Math.round(startWidth)) >= 4) {
+            commitWidth(latestWidth);
+          }
+        };
+
+        window.addEventListener('mousemove', onMove);
+        window.addEventListener('mouseup', onUp);
+      });
+
+      frame.appendChild(handle);
+    }
+
+    wrapper.appendChild(frame);
+    if (caption) {
       const cap = document.createElement('span');
       cap.className = 'oc-cm-image-caption';
-      cap.textContent = this.alt;
+      cap.textContent = caption;
       wrapper.appendChild(cap);
     }
     return wrapper;
@@ -1725,7 +1825,15 @@ function buildLivePreviewDecorations(
             from: start,
             to: end,
             deco: Decoration.replace({
-              widget: new ImageWidget(url, alt, start, end, options.onOpenImage, options.lang),
+              widget: new ImageWidget(
+                url,
+                alt,
+                start,
+                end,
+                options.onOpenImage,
+                options.lang,
+                Boolean(options.readOnly)
+              ),
             }),
           });
         }

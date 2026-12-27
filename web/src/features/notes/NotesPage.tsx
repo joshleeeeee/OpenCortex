@@ -60,6 +60,7 @@ function HighlightedSnippet({ text, query }: { text: string; query: string }) {
 export function NotesPage() {
   const { messages, t } = useI18n();
   const sidebarCollapsed = useAppStore((s) => s.notesSidebarCollapsed);
+  const zenMode = useAppStore((s) => s.zenMode);
   const toggleDesktopSidebar = useAppStore((s) => s.toggleNotesSidebar);
   const setDesktopSidebarCollapsed = useAppStore((s) => s.setNotesSidebarCollapsed);
   const sidebarWidth = useAppStore((s) => s.sidebarWidth);
@@ -387,7 +388,7 @@ export function NotesPage() {
             ? 'transition-none'
             : 'transition-[transform,width,border-color] duration-200'
         } ${sidebarOpen ? 'translate-x-0 shadow-xl' : '-translate-x-full'} ${
-          sidebarCollapsed
+          sidebarCollapsed || zenMode
             ? 'md:w-0 md:overflow-hidden md:border-r-0 md:opacity-0 md:pointer-events-none'
             : 'md:w-[var(--sidebar-w)] md:opacity-100'
         }`}
@@ -489,7 +490,7 @@ export function NotesPage() {
         </div>
       </aside>
 
-      {!sidebarCollapsed && (
+      {!sidebarCollapsed && !zenMode && (
         <ResizeHandle
           direction="left"
           width={sidebarWidth}

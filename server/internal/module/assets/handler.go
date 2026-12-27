@@ -13,7 +13,9 @@ import (
 	"image/png"
 	"io"
 	"log"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -94,9 +96,111 @@ func NewHandler(vaultDir string, db *sql.DB) *Handler {
 
 func (h *Handler) Register(rg *gin.RouterGroup) {
 	rg.POST("/upload", h.upload)
+	rg.POST("/import-url", h.importURL)
 	rg.GET("/stats", h.stats)
 	rg.POST("/gc", h.gc)
 	rg.GET("/:hash", h.serve)
+}
+
+func isDisallowedRemoteIP(ip net.IP) bool {
+	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified()
+}
+
+func (h *Handler) importURL(c *gin.Context) {
+	var body struct {
+		URL string `json:"url"`
+	}
+	if err := c.ShouldBindJSON(&body); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body"})
+		return
+	}
+	rawURL := strings.TrimSpace(body.URL)
+	parsed, err := url.Parse(rawURL)
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Hostname() == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid image URL"})
+		return
+	}
+	host := parsed.Hostname()
+	if strings.EqualFold(host, "localhost") {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "local URLs are not allowed"})
+		return
+	}
+	if ips, err := net.LookupIP(host); err == nil {
+		for _, ip := range ips {
+			if isDisallowedRemoteIP(ip) {
+				c.JSON(http.StatusBadRequest, gin.H{"error": "private network URLs are not allowed"})
+				return
+			}
+		}
+	}
+
+	client := &http.Client{Timeout: 15 * time.Second}
+	req, err := http.NewRequestWithContext(c.Request.Context(), http.MethodGet, parsed.String(), nil)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
+	req.Header.Set("Accept", "image/avif,image/webp,image/apng,image/*,*/*;q=0.8")
+	req.Header.Set("Referer", fmt.Sprintf("%s://%s/", parsed.Scheme, parsed.Host))
+
+	res, err := client.Do(req)
+	if err != nil {
+		c.JSON(http.StatusBadGateway, gin.H{"error": fmt.Sprintf("failed to fetch remote image: %v", err)})
+		return
+	}
+	defer res.Body.Close()
+
+	if res.StatusCode < 200 || res.StatusCode >= 300 {
+		c.JSON(http.StatusBadGateway, gin.H{"error": fmt.Sprintf("remote server returned HTTP %d", res.StatusCode)})
+		return
+	}
+
+	const maxRemoteImageBytes = 25 << 20
+	data, err := io.ReadAll(io.LimitReader(res.Body, maxRemoteImageBytes+1))
+	if err != nil {
+		c.JSON(http.StatusBadGateway, gin.H{"error": "failed to read remote image"})
+		return
+	}
+	if len(data) == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "remote image is empty"})
+		return
+	}
+	if len(data) > maxRemoteImageBytes {
+		c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": "remote image exceeds 25 MB limit"})
+		return
+	}
+
+	contentType := strings.ToLower(strings.TrimSpace(strings.Split(res.Header.Get("Content-Type"), ";")[0]))
+	if !strings.HasPrefix(contentType, "image/") {
+		sniffed := strings.ToLower(strings.TrimSpace(strings.Split(http.DetectContentType(data), ";")[0]))
+		if strings.HasPrefix(sniffed, "image/") {
+			contentType = sniffed
+		} else {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "remote URL did not return an image"})
+			return
+		}
+	}
+
+	baseName := filepath.Base(parsed.Path)
+	if baseName == "" || baseName == "/" || baseName == "." {
+		baseName = "image"
+	}
+	ext := strings.ToLower(filepath.Ext(baseName))
+	if _, ok := extMimeMap[ext]; !ok {
+		if mapped, ok := mimeExtMap[contentType]; ok {
+			baseName = strings.TrimSuffix(baseName, ext) + mapped
+		} else {
+			baseName = baseName + ".png"
+		}
+	}
+
+	asset, err := h.StoreBytes(baseName, data)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, asset)
 }
 
 func (h *Handler) originalsDir() string {

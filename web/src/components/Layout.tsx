@@ -36,6 +36,7 @@ export function Layout({ children }: { children: ReactNode }) {
     systemStatus,
     clearSessionToken,
     setLocked,
+    zenMode,
   } = useAppStore();
   const handleLockNow = () => {
     clearSessionToken();
@@ -66,6 +67,8 @@ export function Layout({ children }: { children: ReactNode }) {
   return (
     <div className="flex h-full flex-col bg-oc-bg text-oc-text md:flex-row">
       {/* Desktop Left Navigation Rail */}
+      {!zenMode && (
+      <>
       <aside className="hidden w-16 shrink-0 flex-col items-center justify-between border-r border-oc-border bg-oc-rail py-4 md:flex">
         <div className="flex flex-col items-center gap-2">
           <img
@@ -203,11 +206,14 @@ export function Layout({ children }: { children: ReactNode }) {
           </button>
         </div>
       </header>
+      </>
+      )}
 
       {/* Main Content */}
       <main className="flex-1 min-h-0 overflow-hidden">{children}</main>
 
       {/* Mobile Bottom Tab Bar */}
+      {!zenMode && (
       <nav className="flex shrink-0 border-t border-oc-border bg-oc-rail pb-[env(safe-area-inset-bottom)] md:hidden">
         {NAV_ITEMS.map(({ id, labelKey, icon: Icon }) => {
           const label = messages.nav[labelKey];
@@ -226,6 +232,7 @@ export function Layout({ children }: { children: ReactNode }) {
           );
         })}
       </nav>
+      )}
 
       {/* Redesigned Settings Center */}
       <SettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />

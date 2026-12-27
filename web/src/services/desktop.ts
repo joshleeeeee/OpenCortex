@@ -30,7 +30,8 @@ interface WailsAppBindings {
   PickAndImportXMind?: (parentFolder: string) => Promise<ImportedXMindDesktopResult | null>;
   DownloadAndInstallUpdate?: (url: string, filename: string) => Promise<void>;
   OpenExternalURL?: (url: string) => Promise<void>;
-  RevealInFileExplorer?: (scope: 'notes' | 'mindmaps' | '', relPath: string) => Promise<void>;
+  ReadClipboardText?: () => Promise<string>;
+  RevealInFileExplorer?: (scope: 'notes' | 'mindmaps' | 'asset' | '', relPath: string) => Promise<void>;
   SetCloseToTray?: (enabled: boolean) => Promise<void>;
   NotifyLocked?: () => Promise<void>;
   WindowMinimise?: () => Promise<void>;
@@ -103,8 +104,19 @@ export async function openExternalUrl(url: string): Promise<void> {
   window.open(url, '_blank', 'noopener,noreferrer');
 }
 
+export async function readDesktopClipboardText(): Promise<string | null> {
+  const app = getWailsApp();
+  if (!app?.ReadClipboardText) return null;
+  try {
+    const text = await app.ReadClipboardText();
+    return typeof text === 'string' ? text : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function revealInFileExplorer(
-  scope: 'notes' | 'mindmaps' | '',
+  scope: 'notes' | 'mindmaps' | 'asset' | '',
   relPath = ''
 ): Promise<boolean> {
   const app = getWailsApp();

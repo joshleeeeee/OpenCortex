@@ -455,8 +455,63 @@ body,
   max-width: 100%;
 }
 
-.oc-cm-image-wrap .oc-cm-media-edit-btn {
-  top: 16px;
+.oc-cm-image-frame {
+  position: relative;
+  display: inline-block;
+  max-width: 100%;
+}
+
+.oc-cm-image-frame .oc-cm-media-edit-btn {
+  top: 8px;
+}
+
+.oc-cm-image-resize-handle {
+  position: absolute;
+  top: 50%;
+  right: 6px;
+  transform: translateY(-50%);
+  width: 6px;
+  height: 44px;
+  max-height: 55%;
+  border-radius: 9999px;
+  background: rgba(15, 23, 42, 0.55);
+  border: 1.5px solid rgba(255, 255, 255, 0.85);
+  cursor: ew-resize;
+  opacity: 0;
+  z-index: 3;
+  transition: opacity 0.15s ease, background-color 0.15s ease, transform 0.15s ease;
+}
+
+.oc-cm-image-wrap:hover .oc-cm-image-resize-handle,
+.oc-cm-image-wrap.is-resizing .oc-cm-image-resize-handle {
+  opacity: 1;
+}
+
+.oc-cm-image-resize-handle:hover,
+.oc-cm-image-wrap.is-resizing .oc-cm-image-resize-handle {
+  background: rgb(var(--oc-accent));
+  transform: translateY(-50%) scaleX(1.15);
+}
+
+.oc-cm-image-width-badge {
+  position: absolute;
+  bottom: 10px;
+  right: 10px;
+  z-index: 4;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: rgba(15, 23, 42, 0.82);
+  color: #ffffff;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11px;
+  line-height: 1.4;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s ease;
+}
+
+.oc-cm-image-wrap.is-resizing .oc-cm-image-width-badge {
+  opacity: 1;
 }
 
 .oc-cm-image {

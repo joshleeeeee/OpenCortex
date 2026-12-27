@@ -75,7 +75,8 @@ function parseTableAligns(line: string): ('left' | 'center' | 'right')[] | null 
 
 function renderInlineMarkdown(
   text: string,
-  imageMap: Map<string, string>
+  imageMap: Map<string, string>,
+  requireDataUrlImages: boolean
 ): string {
   const tokenRe =
     /(!\[[^\]]*\]\([^)]+\)|`[^`]+`|\$[^$\n]+\$|\*\*[^*]+\*\*|~~[^~]+~~|==[^=\n]+==|(?<!\*)\*[^*\s][^*]*?\*(?!\*)|\[[^\]]+\]\([^)]+\))/g;
@@ -91,12 +92,24 @@ function renderInlineMarkdown(
     if (tok.startsWith('![')) {
       const im = tok.match(/^!\[([^\]]*)\]\(([^)]+)\)$/);
       if (im) {
-        const alt = im[1];
+        const rawAlt = im[1];
+        const widthMatch = rawAlt.match(/^(.*?)\|(\d{2,4})$/);
+        const alt = widthMatch ? widthMatch[1].trim() : rawAlt;
+        const customWidth = widthMatch ? parseInt(widthMatch[2], 10) : null;
         const rawUrl = im[2].trim();
-        const src = imageMap.get(rawUrl) || resolveAssetUrl(rawUrl);
-        out += `<figure class="oc-exp-figure"><img src="${escapeHtml(src)}" alt="${escapeHtml(alt)}" />${
-          alt ? `<figcaption>${escapeHtml(alt)}</figcaption>` : ''
-        }</figure>`;
+        const inlined = imageMap.get(rawUrl);
+        const src = inlined || (requireDataUrlImages ? '' : resolveAssetUrl(rawUrl));
+        if (src) {
+          const widthStyle =
+            customWidth && customWidth >= 60 && customWidth <= 2400
+              ? ` style="width:${customWidth}px;max-width:100%"`
+              : '';
+          out += `<figure class="oc-exp-figure"><img src="${escapeHtml(src)}" alt="${escapeHtml(alt)}"${widthStyle} />${
+            alt ? `<figcaption>${escapeHtml(alt)}</figcaption>` : ''
+          }</figure>`;
+        } else {
+          out += `<div class="oc-exp-video-note">🖼 [${escapeHtml(alt || rawUrl)}]</div>`;
+        }
       } else {
         out += escapeHtml(tok);
       }
@@ -163,6 +176,9 @@ async function renderMarkdownBodyHtml(
       }
     })
   );
+
+  const requireDataUrlImages = !forPrint;
+  const renderInline = (s: string) => renderInlineMarkdown(s, imageMap, requireDataUrlImages);
 
   const lines = markdown.replace(/\r\n?/g, '\n').split('\n');
   const htmlParts: string[] = [];
@@ -257,7 +273,7 @@ async function renderMarkdownBodyHtml(
     if (headingMatch) {
       const level = headingMatch[1].length;
       htmlParts.push(
-        `<h${level} class="oc-exp-h${level}">${renderInlineMarkdown(headingMatch[2], imageMap)}</h${level}>`
+        `<h${level} class="oc-exp-h${level}">${renderInline(headingMatch[2])}</h${level}>`
       );
       i++;
       continue;
@@ -277,7 +293,7 @@ async function renderMarkdownBodyHtml(
         const ths = headers
           .map(
             (h, idx) =>
-              `<th style="text-align:${aligns[idx] ?? 'left'}">${renderInlineMarkdown(h, imageMap)}</th>`
+              `<th style="text-align:${aligns[idx] ?? 'left'}">${renderInline(h)}</th>`
           )
           .join('');
         const trs = rows
@@ -286,7 +302,7 @@ async function renderMarkdownBodyHtml(
               `<tr>${headers
                 .map(
                   (_, idx) =>
-                    `<td style="text-align:${aligns[idx] ?? 'left'}">${renderInlineMarkdown(r[idx] ?? '', imageMap)}</td>`
+                    `<td style="text-align:${aligns[idx] ?? 'left'}">${renderInline(r[idx] ?? '')}</td>`
                 )
                 .join('')}</tr>`
           )
@@ -312,7 +328,7 @@ async function renderMarkdownBodyHtml(
         i++;
       }
       const bodyHtml = bodyLines
-        .map((bl) => `<p>${renderInlineMarkdown(bl, imageMap)}</p>`)
+        .map((bl) => `<p>${renderInline(bl)}</p>`)
         .join('');
       htmlParts.push(
         `<div class="oc-exp-callout" style="border-left-color:${meta.color};background:${meta.bg}"><div class="oc-exp-callout-title" style="color:${meta.color}"><span class="oc-exp-callout-icon" style="background:${meta.color}">${meta.icon}</span><span>${escapeHtml(titleText)}</span></div><div class="oc-exp-callout-body">${bodyHtml}</div></div>`
@@ -328,7 +344,7 @@ async function renderMarkdownBodyHtml(
       }
       htmlParts.push(
         `<blockquote class="oc-exp-quote">${qLines
-          .map((ql) => `<p>${renderInlineMarkdown(ql, imageMap)}</p>`)
+          .map((ql) => `<p>${renderInline(ql)}</p>`)
           .join('')}</blockquote>`
       );
       continue;
@@ -346,12 +362,12 @@ async function renderMarkdownBodyHtml(
         if (taskM) {
           const checked = taskM[1].toLowerCase() === 'x';
           listItems.push(
-            `<li class="oc-exp-task${checked ? ' is-done' : ''}" style="margin-left:${depth * 18}px"><span class="oc-exp-check">${checked ? '☑' : '☐'}</span><span>${renderInlineMarkdown(taskM[2], imageMap)}</span></li>`
+            `<li class="oc-exp-task${checked ? ' is-done' : ''}" style="margin-left:${depth * 18}px"><span class="oc-exp-check">${checked ? '☑' : '☐'}</span><span>${renderInline(taskM[2])}</span></li>`
           );
         } else {
           const content = cur.replace(/^\s*(?:[-*+]\s+|\d+\.\s+)/, '');
           listItems.push(
-            `<li style="margin-left:${depth * 18}px">${renderInlineMarkdown(content, imageMap)}</li>`
+            `<li style="margin-left:${depth * 18}px">${renderInline(content)}</li>`
           );
         }
         i++;
@@ -381,7 +397,7 @@ async function renderMarkdownBodyHtml(
       i++;
     }
     htmlParts.push(
-      `<p class="oc-exp-p">${paraLines.map((pl) => renderInlineMarkdown(pl, imageMap)).join('<br />')}</p>`
+      `<p class="oc-exp-p">${paraLines.map((pl) => renderInline(pl)).join('<br />')}</p>`
     );
   }
 
@@ -684,39 +700,36 @@ export async function exportNoteAsLongPng(
     </foreignObject>
   </svg>`;
 
-  const svgBlob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' });
-  const svgUrl = URL.createObjectURL(svgBlob);
+  // IMPORTANT: Use a data: URL (not blob: URL) for SVG with <foreignObject>,
+  // because Chromium / WebView2 taints canvases drawn from blob:-URL foreignObject SVGs.
+  const svgDataUrl = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
 
-  try {
-    const image = await new Promise<HTMLImageElement>((resolve, reject) => {
-      const img = new Image();
-      img.onload = () => resolve(img);
-      img.onerror = () => reject(new Error('Failed to rasterize note image'));
-      img.src = svgUrl;
-    });
+  const image = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error('Failed to rasterize note image'));
+    img.src = svgDataUrl;
+  });
 
-    // 2x HiDPI while staying within browser max canvas height (16384px)
-    const maxCanvasHeight = 16000;
-    const scale = measuredHeight * 2 <= maxCanvasHeight ? 2 : Math.max(1, maxCanvasHeight / measuredHeight);
+  // 2x HiDPI while staying within browser max canvas height (16384px)
+  const maxCanvasHeight = 16000;
+  const scale = measuredHeight * 2 <= maxCanvasHeight ? 2 : Math.max(1, maxCanvasHeight / measuredHeight);
 
-    const canvas = document.createElement('canvas');
-    canvas.width = Math.round(targetWidth * scale);
-    canvas.height = Math.round(measuredHeight * scale);
-    const ctx = canvas.getContext('2d');
-    if (!ctx) throw new Error('Canvas 2D context unavailable');
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(targetWidth * scale);
+  canvas.height = Math.round(measuredHeight * scale);
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Canvas 2D context unavailable');
 
-    ctx.fillStyle = preset.colors.bg;
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    ctx.scale(scale, scale);
-    ctx.drawImage(image, 0, 0, targetWidth, measuredHeight);
+  ctx.fillStyle = preset.colors.bg;
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.scale(scale, scale);
+  ctx.drawImage(image, 0, 0, targetWidth, measuredHeight);
 
-    const pngBlob = await new Promise<Blob>((resolve, reject) => {
-      canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('PNG export failed'))), 'image/png');
-    });
-    triggerBlobDownload(pngBlob, `${title || 'note'}.png`);
-  } finally {
-    URL.revokeObjectURL(svgUrl);
-  }
+  const pngBlob = await new Promise<Blob>((resolve, reject) => {
+    canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('PNG export failed'))), 'image/png');
+  });
+  triggerBlobDownload(pngBlob, `${title || 'note'}.png`);
 }
 
 /**

@@ -49,6 +49,7 @@ import {
   Loader2,
   Maximize2,
   Menu,
+  Minimize2,
   Minus,
   PanelLeftClose,
   PanelLeftOpen,
@@ -70,8 +71,14 @@ import {
   Type,
   UploadCloud,
 } from 'lucide-react';
-import { uploadAsset } from '../../services/notesApi';
-import { isDesktopApp, openExternalUrl, pickAndUploadMedia } from '../../services/desktop';
+import { importRemoteAsset, uploadAsset } from '../../services/notesApi';
+import {
+  isDesktopApp,
+  openExternalUrl,
+  pickAndUploadMedia,
+  readDesktopClipboardText,
+  revealInFileExplorer,
+} from '../../services/desktop';
 import { ContextMenu, type ContextMenuEntry } from '../../components/ContextMenu';
 import { ResizeHandle } from '../../components/ResizeHandle';
 import { getMessages, type ResolvedLanguage, useI18n } from '../../i18n';
@@ -564,6 +571,9 @@ export function NoteEditor({
   const toggleRightPanel = useAppStore((s) => s.toggleRightPanel);
   const rightPanelWidth = useAppStore((s) => s.rightPanelWidth);
   const setRightPanelWidth = useAppStore((s) => s.setRightPanelWidth);
+  const zenMode = useAppStore((s) => s.zenMode);
+  const setZenMode = useAppStore((s) => s.setZenMode);
+  const toggleZenMode = useAppStore((s) => s.toggleZenMode);
   const { messages, resolvedLanguage, t: fmt } = useI18n();
 
   const hostRef = useRef<HTMLDivElement | null>(null);
@@ -591,6 +601,11 @@ export function NoteEditor({
   const [scrollProgress, setScrollProgress] = useState(0);
   const [activeTable, setActiveTable] = useState<ActiveTableInfo | null>(null);
   const [linkPopover, setLinkPopover] = useState<LinkHoverPayload | null>(null);
+  const [bubbleToolbar, setBubbleToolbar] = useState<{
+    x: number;
+    y: number;
+    openBelow: boolean;
+  } | null>(null);
   const [copiedLinkUrl, setCopiedLinkUrl] = useState(false);
   const linkPopoverTimerRef = useRef<number | null>(null);
   const forcePlainPasteRef = useRef(false);
@@ -649,6 +664,7 @@ export function NoteEditor({
     } else {
       linkPopoverTimerRef.current = window.setTimeout(() => {
         setLinkPopover(null);
+      setBubbleToolbar(null);
         linkPopoverTimerRef.current = null;
       }, 180);
     }
@@ -1032,19 +1048,6 @@ export function NoteEditor({
 
     const items: ContextMenuEntry[] = [];
 
-    if (contextMenu.clickedImage) {
-      const img = contextMenu.clickedImage;
-      items.push(
-        {
-          id: 'view-original',
-          label: cm.viewOriginalImage,
-          icon: Maximize2,
-          onSelect: () => onOpenImageRef.current(img.src, img.alt),
-        },
-        { type: 'separator', id: 'sep-img' }
-      );
-    }
-
     const copyImageToClipboard = async (src: string, markdown: string) => {
       try {
         if (navigator.clipboard?.write && typeof ClipboardItem !== 'undefined') {
@@ -1109,37 +1112,124 @@ export function NoteEditor({
       return `![${img.alt}](${img.rawUrl})`;
     };
 
+    const saveImageLocally = async (src: string, alt: string) => {
+      try {
+        const resp = await fetch(src);
+        const blob = await resp.blob();
+        const ext = blob.type.split('/')[1]?.split('+')[0]?.replace('jpeg', 'jpg') || 'png';
+        const baseName = (alt || 'image').replace(/[\\/:*?"<>|]+/g, '_').replace(/\.[a-z0-9]{2,5}$/i, '');
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `${baseName || 'image'}.${ext}`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      } catch {
+        void openExternalUrl(src);
+      }
+    };
+
+    // Dedicated, clean context menu when right-clicking an image
+    if (contextMenu.clickedImage) {
+      const img = contextMenu.clickedImage;
+      const assetMatch = img.rawUrl.match(/\/api\/assets\/([a-f0-9]{16,128})/i);
+      const imageItems: ContextMenuEntry[] = [
+        {
+          id: 'img-view-original',
+          label: cm.viewOriginalImage,
+          icon: Maximize2,
+          onSelect: () => onOpenImageRef.current(img.src, img.alt),
+        },
+        { type: 'separator', id: 'img-sep-1' },
+        {
+          id: 'img-copy',
+          label: cm.copyImage,
+          icon: Copy,
+          onSelect: () => {
+            void copyImageToClipboard(img.src, getImageMarkdown(img));
+            view?.focus();
+          },
+        },
+        {
+          id: 'img-copy-md',
+          label: cm.copyImageMarkdown,
+          icon: Code,
+          onSelect: () => {
+            void navigator.clipboard?.writeText(getImageMarkdown(img)).catch(() => undefined);
+            view?.focus();
+          },
+        },
+        {
+          id: 'img-save-as',
+          label: cm.saveImageAs,
+          icon: Download,
+          onSelect: () => void saveImageLocally(img.src, img.alt),
+        },
+      ];
+      if (isDesktopApp() && assetMatch) {
+        const assetHash = assetMatch[1];
+        imageItems.push({
+          id: 'img-reveal',
+          label: cm.revealInExplorer,
+          icon: ExternalLink,
+          onSelect: () => void revealInFileExplorer('asset', assetHash).catch(() => undefined),
+        });
+      }
+      if (editorMode !== 'reading' && view && img.from !== undefined) {
+        imageItems.push(
+          { type: 'separator', id: 'img-sep-2' },
+          {
+            id: 'img-edit-source',
+            label: cm.editImageSource,
+            icon: Pencil,
+            onSelect: () => {
+              view.dispatch({ selection: { anchor: img.from! } });
+              view.focus();
+            },
+          },
+          {
+            id: 'img-delete',
+            label: cm.deleteImage,
+            icon: Trash2,
+            danger: true,
+            onSelect: () => {
+              if (
+                img.from !== undefined &&
+                img.to !== undefined &&
+                img.from >= 0 &&
+                img.to <= view.state.doc.length &&
+                img.to > img.from
+              ) {
+                let delFrom = img.from;
+                let delTo = img.to;
+                const line = view.state.doc.lineAt(delFrom);
+                if (line.from === delFrom && line.to === delTo && delTo < view.state.doc.length) {
+                  delTo += 1;
+                }
+                view.dispatch({
+                  changes: { from: delFrom, to: delTo, insert: '' },
+                  selection: { anchor: delFrom },
+                });
+              }
+              view.focus();
+            },
+          }
+        );
+      }
+      return imageItems;
+    }
+
     items.push(
       {
         id: 'cut',
         label: cm.cut,
         icon: Scissors,
         shortcut: 'Ctrl+X',
-        disabled: !hasSel && !contextMenu.clickedImage,
+        disabled: !hasSel,
         onSelect: () => {
           if (!view) return;
-          if (contextMenu.clickedImage) {
-            const img = contextMenu.clickedImage;
-            const md = getImageMarkdown(img);
-            void copyImageToClipboard(img.src, md);
-            if (
-              img.from !== undefined &&
-              img.to !== undefined &&
-              img.from >= 0 &&
-              img.to <= view.state.doc.length &&
-              img.to > img.from
-            ) {
-              let delFrom = img.from;
-              let delTo = img.to;
-              const line = view.state.doc.lineAt(delFrom);
-              if (line.from === delFrom && line.to === delTo && delTo < view.state.doc.length) {
-                delTo += 1;
-              }
-              view.dispatch({ changes: { from: delFrom, to: delTo, insert: '' }, selection: { anchor: delFrom } });
-            }
-            view.focus();
-            return;
-          }
           const { from, to } = view.state.selection.main;
           if (from >= to) return;
           const text = view.state.sliceDoc(from, to);
@@ -1153,16 +1243,9 @@ export function NoteEditor({
         label: cm.copy,
         icon: Copy,
         shortcut: 'Ctrl+C',
-        disabled: !hasSel && !contextMenu.clickedImage,
+        disabled: !hasSel,
         onSelect: () => {
           if (!view) return;
-          if (contextMenu.clickedImage) {
-            const img = contextMenu.clickedImage;
-            const md = getImageMarkdown(img);
-            void copyImageToClipboard(img.src, md);
-            view.focus();
-            return;
-          }
           const { from, to } = view.state.selection.main;
           if (from >= to) return;
           const text = view.state.sliceDoc(from, to);
@@ -1178,8 +1261,9 @@ export function NoteEditor({
         onSelect: () => {
           if (!view) return;
           void (async () => {
-            try {
-              if (navigator.clipboard?.read) {
+            // 1. Try Web Async Clipboard API for images/videos first (isolated try so denial falls through)
+            if (navigator.clipboard?.read) {
+              try {
                 const clipItems = await navigator.clipboard.read();
                 const files: File[] = [];
                 for (const ci of clipItems) {
@@ -1195,21 +1279,34 @@ export function NoteEditor({
                   await insertMediaFiles(files);
                   return;
                 }
+              } catch {
+                // Fall through to text clipboard APIs
               }
-              if (navigator.clipboard?.readText) {
-                const text = await navigator.clipboard.readText();
-                if (text) {
-                  const { from, to } = view.state.selection.main;
-                  view.dispatch({
-                    changes: { from, to, insert: text },
-                    selection: { anchor: from + text.length },
-                  });
-                  view.focus();
-                }
-              } else {
-                setUploadError(cm.pasteUnavailable);
+            }
+
+            // 2. Try browser readText(), then native Wails desktop clipboard fallback
+            let text: string | null = null;
+            if (navigator.clipboard?.readText) {
+              try {
+                text = await navigator.clipboard.readText();
+              } catch {
+                text = null;
               }
-            } catch {
+            }
+            if (text === null) {
+              text = await readDesktopClipboardText();
+            }
+
+            if (text !== null) {
+              if (text.length > 0) {
+                const { from, to } = view.state.selection.main;
+                view.dispatch({
+                  changes: { from, to, insert: text },
+                  selection: { anchor: from + text.length },
+                });
+              }
+              view.focus();
+            } else {
               setUploadError(cm.pasteUnavailable);
             }
           })();
@@ -1430,7 +1527,7 @@ export function NoteEditor({
     return items;
   }, [contextMenu, messages, editorMode]);
 
-  // Global Ctrl+Shift+M / Cmd+Shift+M toggles Live Preview <-> Source mode; Escape closes right panel
+  // Global Ctrl+Shift+M toggles mode; F11 toggles Zen Mode; Escape closes Zen Mode / right panel
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (
@@ -1441,8 +1538,13 @@ export function NoteEditor({
       ) {
         e.preventDefault();
         toggleEditorMode();
+      } else if (e.key === 'F11' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        useAppStore.getState().toggleZenMode();
       } else if (e.key === 'Escape' && !slashMenuRef.current) {
-        if (useAppStore.getState().rightPanel !== 'none') {
+        if (useAppStore.getState().zenMode) {
+          useAppStore.getState().setZenMode(false);
+        } else if (useAppStore.getState().rightPanel !== 'none') {
           setRightPanel('none');
         }
       }
@@ -1674,25 +1776,26 @@ export function NoteEditor({
               key: 'Mod-Shift-v',
               run: (view) => {
                 if (view.state.readOnly) return false;
-                if (navigator.clipboard?.readText) {
-                  void navigator.clipboard
-                    .readText()
-                    .then((plain) => {
-                      if (!plain) return;
-                      const { from, to } = view.state.selection.main;
-                      view.dispatch({
-                        changes: { from, to, insert: plain },
-                        selection: { anchor: from + plain.length },
-                      });
-                    })
-                    .catch(() => undefined);
-                  return true;
-                }
-                forcePlainPasteRef.current = true;
-                window.setTimeout(() => {
-                  forcePlainPasteRef.current = false;
-                }, 250);
-                return false;
+                void (async () => {
+                  let plain: string | null = null;
+                  if (navigator.clipboard?.readText) {
+                    try {
+                      plain = await navigator.clipboard.readText();
+                    } catch {
+                      plain = null;
+                    }
+                  }
+                  if (plain === null) {
+                    plain = await readDesktopClipboardText();
+                  }
+                  if (!plain) return;
+                  const { from, to } = view.state.selection.main;
+                  view.dispatch({
+                    changes: { from, to, insert: plain },
+                    selection: { anchor: from + plain.length },
+                  });
+                })();
+                return true;
               },
             },
             {
@@ -1753,6 +1856,36 @@ export function NoteEditor({
               setActiveTable(
                 update.state.readOnly ? null : findTableAtCursor(update.state)
               );
+
+              // Update selection Bubble Toolbar position (zoom-aware)
+              const main = update.state.selection.main;
+              if (
+                !update.state.readOnly &&
+                !main.empty &&
+                !slashMenuRef.current &&
+                !isInsideFencedCodeBlock(update.state, line.number) &&
+                update.state.sliceDoc(main.from, main.to).trim() !== ''
+              ) {
+                const fromCoords = update.view.coordsAtPos(main.from);
+                const toCoords = update.view.coordsAtPos(main.to);
+                if (fromCoords && toCoords) {
+                  const z = getEffectiveUiZoom();
+                  const vw = window.innerWidth / z;
+                  const midX = ((fromCoords.left + toCoords.right) / 2) / z;
+                  const topY = Math.min(fromCoords.top, toCoords.top) / z;
+                  const bottomY = Math.max(fromCoords.bottom, toCoords.bottom) / z;
+                  const openBelow = topY < 76;
+                  setBubbleToolbar({
+                    x: Math.min(Math.max(130, midX), vw - 130),
+                    y: openBelow ? bottomY + 8 : topY - 40,
+                    openBelow,
+                  });
+                } else {
+                  setBubbleToolbar(null);
+                }
+              } else {
+                setBubbleToolbar(null);
+              }
             }
             if (update.docChanged || update.selectionSet) {
               syncSlashMenu(update.view);
@@ -1810,6 +1943,49 @@ export function NoteEditor({
                       changes: { from: main.from, to: main.to, insert: md },
                       selection: { anchor: main.from + md.length },
                     });
+
+                    // Auto-download external web images found in the pasted Markdown into local Vault
+                    const extUrls = new Set<string>();
+                    const imgRe = /!\[[^\]]*\]\((https?:\/\/[^)\s]+)\)/gi;
+                    let im: RegExpExecArray | null;
+                    while ((im = imgRe.exec(md)) !== null) {
+                      extUrls.add(im[1]);
+                    }
+                    if (extUrls.size > 0) {
+                      const pastePath = currentPathRef.current;
+                      setUploading(true);
+                      void Promise.all(
+                        Array.from(extUrls).map(async (remoteUrl) => {
+                          try {
+                            const saved = await importRemoteAsset(remoteUrl);
+                            const v = viewRef.current;
+                            if (!v || currentPathRef.current !== pastePath || !saved.url) return;
+                            const docStr = v.state.doc.toString();
+                            const needle = `](${remoteUrl})`;
+                            const idx = docStr.indexOf(needle);
+                            if (idx >= 0) {
+                              const changes: { from: number; to: number; insert: string }[] = [];
+                              let pos = 0;
+                              while (true) {
+                                const hit = docStr.indexOf(needle, pos);
+                                if (hit < 0) break;
+                                changes.push({
+                                  from: hit + 2,
+                                  to: hit + 2 + remoteUrl.length,
+                                  insert: saved.url,
+                                });
+                                pos = hit + needle.length;
+                              }
+                              if (changes.length > 0) {
+                                v.dispatch({ changes });
+                              }
+                            }
+                          } catch {
+                            // Keep original remote URL if download fails
+                          }
+                        })
+                      ).finally(() => setUploading(false));
+                    }
                     return true;
                   }
                 }
@@ -1844,6 +2020,7 @@ export function NoteEditor({
         closeSlashMenu();
       }
       setLinkPopover(null);
+      setBubbleToolbar(null);
       const sd = view.scrollDOM;
       const maxScroll = sd.scrollHeight - sd.clientHeight;
       setScrollProgress(maxScroll > 20 ? Math.min(1, Math.max(0, sd.scrollTop / maxScroll)) : 0);
@@ -1922,12 +2099,19 @@ export function NoteEditor({
     };
     view.scrollDOM.addEventListener('mousedown', onScrollerMouseDown);
 
+    const onEditorBlur = () => {
+      setBubbleToolbar(null);
+    };
+    view.contentDOM.addEventListener('blur', onEditorBlur);
+
     return () => {
       if (scrollRaf !== null) {
         cancelAnimationFrame(scrollRaf);
       }
       view.scrollDOM.removeEventListener('scroll', onScroll);
       view.scrollDOM.removeEventListener('mousedown', onScrollerMouseDown);
+      view.contentDOM.removeEventListener('blur', onEditorBlur);
+      useAppStore.getState().setZenMode(false);
       if (debounceTimerRef.current !== null) {
         window.clearTimeout(debounceTimerRef.current);
       }
@@ -1970,6 +2154,7 @@ export function NoteEditor({
     setScrollProgress(0);
     setActiveTable(null);
     setLinkPopover(null);
+    setBubbleToolbar(null);
     setIsRenamingTitle(false);
     closeSlashMenu();
 
@@ -2213,7 +2398,22 @@ export function NoteEditor({
         }}
       />
 
+      {/* Floating Exit Zen Mode pill */}
+      {zenMode && (
+        <button
+          type="button"
+          onClick={() => setZenMode(false)}
+          className="fixed right-4 top-3 z-40 flex items-center gap-1.5 rounded-full border border-oc-border bg-oc-bg/85 px-3 py-1.5 text-xs text-oc-muted opacity-40 shadow-md backdrop-blur transition hover:opacity-100 hover:text-oc-text"
+          title={messages.editor.exitZenMode}
+        >
+          <Minimize2 className="h-3.5 w-3.5" />
+          <span>{messages.editor.exitZenMode}</span>
+        </button>
+      )}
+
       {/* Editor Header Toolbar */}
+      {!zenMode && (
+      <>
       <header className="flex shrink-0 items-center justify-between gap-2 border-b border-oc-border bg-oc-bg px-3 py-2 sm:px-4">
         <div className="flex min-w-0 items-center gap-2">
           {onOpenSidebar && (
@@ -2387,6 +2587,16 @@ export function NoteEditor({
               </div>
             )}
           </div>
+
+          <button
+            type="button"
+            onClick={toggleZenMode}
+            className="hidden rounded-lg p-1.5 text-oc-muted hover:bg-oc-elevated hover:text-oc-text sm:flex"
+            title={messages.editor.zenModeTitle}
+            aria-label={messages.editor.zenModeTitle}
+          >
+            <Maximize2 className="h-4 w-4" />
+          </button>
 
           <div className="mx-0.5 h-4 w-px bg-oc-border" />
 
@@ -2581,6 +2791,8 @@ export function NoteEditor({
           </button>
         </div>
       </div>
+      </>
+      )}
 
       {uploadError && (
         <div className="flex items-center justify-between bg-rose-500/15 px-4 py-1.5 text-xs text-rose-600 dark:text-rose-300">
@@ -2710,7 +2922,7 @@ export function NoteEditor({
             className="min-h-0 min-w-0 flex-1 overflow-hidden"
           />
         </div>
-        {rightPanel !== 'none' && (
+        {rightPanel !== 'none' && !zenMode && (
           <ResizeHandle
             direction="right"
             width={rightPanelWidth}
@@ -2721,7 +2933,7 @@ export function NoteEditor({
             ariaLabel={messages.resize.rightPanel}
           />
         )}
-        {rightPanel === 'outline' && (
+        {rightPanel === 'outline' && !zenMode && (
           <NoteOutline
             headings={headings}
             activeLine={activeLine}
@@ -2736,7 +2948,7 @@ export function NoteEditor({
             onClose={() => setRightPanel('none')}
           />
         )}
-        {rightPanel === 'cheatsheet' && (
+        {rightPanel === 'cheatsheet' && !zenMode && (
           <MarkdownCheatsheet
             width={rightPanelWidth}
             onClose={() => setRightPanel('none')}
@@ -2746,6 +2958,7 @@ export function NoteEditor({
       </div>
 
       {/* Bottom Status Bar */}
+      {!zenMode && (
       <footer className="flex shrink-0 items-center justify-between gap-4 overflow-hidden border-t border-oc-border bg-oc-sidebar/75 px-4 py-1 text-[11px] text-oc-muted">
         <div className="flex shrink-0 items-center gap-3 whitespace-nowrap tabular-nums">
           <span className="rounded bg-oc-elevated px-1.5 py-0.5 text-[10px] font-medium text-oc-text/85">
@@ -2768,6 +2981,78 @@ export function NoteEditor({
           {messages.editor.footerHint}
         </div>
       </footer>
+      )}
+
+      {/* Selection Bubble Formatting Toolbar */}
+      {bubbleToolbar && !contextMenu && !slashMenu && editorMode !== 'reading' && (
+        <div
+          onMouseDown={(e) => e.preventDefault()}
+          style={{
+            left: bubbleToolbar.x,
+            top: bubbleToolbar.y,
+            transform: 'translateX(-50%)',
+          }}
+          className="fixed z-50 flex items-center gap-0.5 rounded-xl border border-oc-border bg-oc-bg/95 px-1.5 py-1 text-oc-muted shadow-xl backdrop-blur"
+        >
+          <button
+            type="button"
+            onClick={() => viewRef.current && toggleInlineMarker(viewRef.current, '**')}
+            className="rounded-lg p-1.5 hover:bg-oc-elevated hover:text-oc-text"
+            title={messages.editor.toolbarBoldTitle}
+          >
+            <Bold className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => viewRef.current && toggleInlineMarker(viewRef.current, '*')}
+            className="rounded-lg p-1.5 hover:bg-oc-elevated hover:text-oc-text"
+            title={messages.editor.toolbarItalicTitle}
+          >
+            <Italic className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => viewRef.current && toggleInlineMarker(viewRef.current, '==')}
+            className="rounded-lg p-1.5 hover:bg-oc-elevated hover:text-oc-text"
+            title={messages.editor.toolbarHighlightTitle}
+          >
+            <Highlighter className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => viewRef.current && toggleInlineMarker(viewRef.current, '`')}
+            className="rounded-lg p-1.5 hover:bg-oc-elevated hover:text-oc-text"
+            title={messages.editor.toolbarInlineCodeTitle}
+          >
+            <Code className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => viewRef.current && toggleInlineMarker(viewRef.current, '~~')}
+            className="rounded-lg p-1.5 hover:bg-oc-elevated hover:text-oc-text"
+            title={messages.contextMenu.strikethrough}
+          >
+            <Strikethrough className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => viewRef.current && wrapAsLink(viewRef.current)}
+            className="rounded-lg p-1.5 hover:bg-oc-elevated hover:text-oc-text"
+            title={messages.contextMenu.link}
+          >
+            <Link2 className="h-3.5 w-3.5" />
+          </button>
+          <div className="mx-0.5 h-3.5 w-px bg-oc-border" />
+          <button
+            type="button"
+            onClick={() => viewRef.current && clearSelectionFormatting(viewRef.current)}
+            className="rounded-lg p-1.5 hover:bg-oc-elevated hover:text-oc-text"
+            title={messages.contextMenu.clearFormat}
+          >
+            <RemoveFormatting className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
 
       {/* Slash Command Floating Menu */}
       {slashMenu && (
@@ -2823,6 +3108,7 @@ export function NoteEditor({
             onClick={() => {
               void openExternalUrl(linkPopover.url);
               setLinkPopover(null);
+      setBubbleToolbar(null);
             }}
             className="flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-oc-accent hover:bg-oc-elevated"
             title={messages.livePreview.linkOpen}
@@ -2840,6 +3126,7 @@ export function NoteEditor({
                   view.focus();
                 }
                 setLinkPopover(null);
+      setBubbleToolbar(null);
               }}
               className="flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-oc-text hover:bg-oc-elevated"
               title={messages.livePreview.linkEdit}

@@ -215,6 +215,15 @@ func (a *App) OpenExternalURL(rawURL string) {
 	runtime.BrowserOpenURL(a.ctx, parsed.String())
 }
 
+// ReadClipboardText reads plain text from the OS clipboard natively via Wails runtime,
+// bypassing WebView2's navigator.clipboard.readText() permission restrictions.
+func (a *App) ReadClipboardText() (string, error) {
+	if a.ctx == nil {
+		return "", errors.New("app context not ready")
+	}
+	return runtime.ClipboardGetText(a.ctx)
+}
+
 // RevealInFileExplorer opens the OS file manager (Windows Explorer / macOS Finder / Linux xdg-open)
 // at the given Vault-relative path. Files are highlighted in their parent folder; folders are opened directly.
 func (a *App) RevealInFileExplorer(scope string, relPath string) error {
@@ -223,34 +232,63 @@ func (a *App) RevealInFileExplorer(scope string, relPath string) error {
 		return errors.New("vault directory not configured")
 	}
 
-	var baseDir string
+	var absTarget string
 	switch strings.TrimSpace(scope) {
 	case "":
-		baseDir = vaultDir
+		absBase, err := filepath.Abs(vaultDir)
+		if err != nil {
+			return err
+		}
+		targetPath := absBase
+		if trimmed := strings.TrimSpace(relPath); trimmed != "" && trimmed != "." {
+			targetPath = filepath.Join(absBase, filepath.FromSlash(trimmed))
+		}
+		absTarget, err = filepath.Abs(targetPath)
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(absBase, absTarget)
+		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return errors.New("invalid path: outside vault")
+		}
 	case "notes", "mindmaps":
-		baseDir = filepath.Join(vaultDir, scope)
+		absBase, err := filepath.Abs(filepath.Join(vaultDir, strings.TrimSpace(scope)))
+		if err != nil {
+			return err
+		}
+		targetPath := absBase
+		if trimmed := strings.TrimSpace(relPath); trimmed != "" && trimmed != "." {
+			targetPath = filepath.Join(absBase, filepath.FromSlash(trimmed))
+		}
+		absTarget, err = filepath.Abs(targetPath)
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(absBase, absTarget)
+		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return errors.New("invalid path: outside vault")
+		}
+	case "asset":
+		hash := strings.TrimSpace(relPath)
+		if len(hash) < 8 || len(hash) > 128 {
+			return errors.New("invalid asset hash")
+		}
+		for _, ch := range hash {
+			if !((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F')) {
+				return errors.New("invalid asset hash")
+			}
+		}
+		shardDir := filepath.Join(vaultDir, "assets", "originals", strings.ToLower(hash[:2]))
+		matches, err := filepath.Glob(filepath.Join(shardDir, strings.ToLower(hash)+".*"))
+		if err != nil || len(matches) == 0 {
+			return os.ErrNotExist
+		}
+		absTarget, err = filepath.Abs(matches[0])
+		if err != nil {
+			return err
+		}
 	default:
 		return errors.New("invalid vault scope")
-	}
-
-	absBase, err := filepath.Abs(baseDir)
-	if err != nil {
-		return err
-	}
-
-	trimmed := strings.TrimSpace(relPath)
-	targetPath := absBase
-	if trimmed != "" && trimmed != "." {
-		targetPath = filepath.Join(absBase, filepath.FromSlash(trimmed))
-	}
-
-	absTarget, err := filepath.Abs(targetPath)
-	if err != nil {
-		return err
-	}
-	rel, err := filepath.Rel(absBase, absTarget)
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return errors.New("invalid path: outside vault")
 	}
 
 	info, err := os.Stat(absTarget)

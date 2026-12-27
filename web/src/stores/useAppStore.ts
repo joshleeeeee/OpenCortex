@@ -244,6 +244,9 @@ interface AppState {
   mindmapCodeTabSize: 2 | 4 | 8;
   mindmapCodeLineNumbers: boolean;
   uiZoom: number;
+  zenMode: boolean;
+  setZenMode: (enabled: boolean) => void;
+  toggleZenMode: () => void;
   setUiZoom: (zoom: number) => void;
   zoomInUi: () => void;
   zoomOutUi: () => void;
@@ -293,6 +296,9 @@ export const useAppStore = create<AppState>((set, get) => ({
   mindmapCodeTabSize: readCodeTabSize(),
   mindmapCodeLineNumbers: readStorage(STORAGE_MM_CODE_LINE_NUMBERS) !== 'false',
   uiZoom: initialUiZoom,
+  zenMode: false,
+  setZenMode: (enabled) => set({ zenMode: enabled }),
+  toggleZenMode: () => set((s) => ({ zenMode: !s.zenMode })),
   setUiZoom: (zoom) => {
     const next = clampUiZoom(zoom);
     writeStorage(STORAGE_UI_ZOOM, next === 1.0 ? '' : String(next));
