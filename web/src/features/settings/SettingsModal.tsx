@@ -6,9 +6,11 @@ import {
   ChevronDown,
   ChevronRight,
   Code2,
+  Copy,
   ExternalLink,
   Eye,
   EyeOff,
+  FileText,
   HardDrive,
   Info,
   Languages,
@@ -16,6 +18,7 @@ import {
   MessageSquarePlus,
   Monitor,
   Moon,
+  Network,
   Palette,
   RefreshCw,
   Server,
@@ -27,7 +30,7 @@ import {
   WifiOff,
   X,
 } from 'lucide-react';
-import { checkHealth, verifyAuth } from '../../services/api';
+import { checkHealth, fetchSystemStatus, verifyAuth } from '../../services/api';
 import { AppLogo } from '../../components/AppLogo';
 import { isDesktopApp, openExternalUrl } from '../../services/desktop';
 import { type LanguageMode, useI18n } from '../../i18n';
@@ -293,9 +296,11 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
     serverUrl,
     authToken,
     connectionStatus,
+    systemStatus,
     setServerUrl,
     setAuthToken,
     setConnectionStatus,
+    setSystemStatus,
   } = useAppStore();
   const { language, messages, t, setLanguage } = useI18n();
   const st = messages.settings;
@@ -308,6 +313,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
   const [draftToken, setDraftToken] = useState(authToken);
   const [showToken, setShowToken] = useState(false);
   const [testing, setTesting] = useState(false);
+  const [copiedHostUrl, setCopiedHostUrl] = useState<string | null>(null);
   const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
   const [storageStats, setStorageStats] = useState<StorageStats | null>(null);
   const [loadingStats, setLoadingStats] = useState(false);
@@ -343,6 +349,21 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
     if (!open || tab !== 'storage') return;
     void loadStorageStats();
   }, [open, tab]);
+
+  useEffect(() => {
+    if (!open || tab !== 'connection') return;
+    let cancelled = false;
+    fetchSystemStatus()
+      .then((status) => {
+        if (!cancelled) setSystemStatus(status);
+      })
+      .catch(() => {
+        // ignore transient refresh failures
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, tab, setSystemStatus]);
 
   useEffect(() => {
     if (!open) return;
@@ -588,8 +609,15 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
 
             {tab === 'editor' && (
               <div className="space-y-6">
-                {/* Default Editor Mode */}
-                <section className="rounded-xl border border-oc-border bg-oc-sidebar/40 p-4">
+                {/* Group 1: Markdown Notes Editor */}
+                <div className="space-y-4">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-oc-text">
+                    <FileText className="h-3.5 w-3.5 text-oc-accent" />
+                    <span>{st.editorNotesGroupTitle}</span>
+                  </div>
+
+                  {/* Default Editor Mode */}
+                  <section className="rounded-xl border border-oc-border bg-oc-sidebar/40 p-4">
                   <h4 className="text-xs font-semibold text-oc-text">{st.defaultModeTitle}</h4>
                   <p className="mt-0.5 text-[11px] text-oc-muted">{st.defaultModeHint}</p>
                   <div className="mt-3 grid grid-cols-3 gap-2.5 sm:max-w-md">
@@ -692,8 +720,19 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
                   </div>
                 </section>
 
-                <section className="rounded-xl border border-oc-border bg-oc-sidebar/50 p-4">
-                  <h4 className="text-xs font-semibold text-oc-text">{st.codeTabSizeTitle}</h4>
+                </div>
+
+                <div className="h-px bg-oc-border" />
+
+                {/* Group 2: Mind Map Code Nodes */}
+                <div className="space-y-4">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-oc-text">
+                    <Network className="h-3.5 w-3.5 text-oc-accent" />
+                    <span>{st.editorMindmapGroupTitle}</span>
+                  </div>
+
+                  <section className="rounded-xl border border-oc-border bg-oc-sidebar/50 p-4">
+                    <h4 className="text-xs font-semibold text-oc-text">{st.codeTabSizeTitle}</h4>
                   <p className="mt-0.5 text-[11px] text-oc-muted">{st.codeTabSizeHint}</p>
                   <div className="mt-3 grid grid-cols-3 gap-2 sm:max-w-md">
                     {([2, 4, 8] as const).map((sz) => {
@@ -771,11 +810,85 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
                     })}
                   </div>
                 </section>
+                </div>
               </div>
             )}
 
             {tab === 'connection' && (
               <div className="space-y-5">
+                {/* How to connect from other devices */}
+                <section className="space-y-3 rounded-xl border border-oc-border bg-oc-sidebar/40 p-4">
+                  <div>
+                    <h4 className="flex items-center gap-1.5 text-xs font-semibold text-oc-text">
+                      <Wifi className="h-3.5 w-3.5 text-oc-accent" />
+                      <span>{st.connHostSectionTitle}</span>
+                    </h4>
+                    <p className="mt-0.5 text-[11px] leading-relaxed text-oc-muted">
+                      {st.connHostSectionDesc}
+                    </p>
+                  </div>
+
+                  {systemStatus?.hostUrls && systemStatus.hostUrls.length > 0 && (
+                    <div className="space-y-1.5">
+                      {systemStatus.hostUrls.map((item) => {
+                        const copied = copiedHostUrl === item.url;
+                        return (
+                          <div
+                            key={item.url}
+                            className="flex items-center justify-between gap-2 rounded-lg border border-oc-border/70 bg-oc-bg px-3 py-2 text-xs"
+                          >
+                            <div className="flex min-w-0 items-center gap-2">
+                              <span
+                                className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                                  item.kind === 'tailscale'
+                                    ? 'bg-purple-500/15 text-purple-600 dark:text-purple-300'
+                                    : 'bg-oc-accent/15 text-oc-accent'
+                                }`}
+                              >
+                                {item.kind === 'tailscale'
+                                  ? st.connHostTailscaleBadge
+                                  : st.connHostLanBadge}
+                              </span>
+                              <span className="truncate font-mono text-[11px] text-oc-text">
+                                {item.url}
+                              </span>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                void navigator.clipboard?.writeText(item.url).catch(() => undefined);
+                                setCopiedHostUrl(item.url);
+                                window.setTimeout(() => setCopiedHostUrl(null), 1500);
+                              }}
+                              className="flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-[11px] text-oc-muted transition hover:bg-oc-elevated hover:text-oc-text"
+                            >
+                              {copied ? (
+                                <>
+                                  <Check className="h-3 w-3 text-emerald-500" />
+                                  <span className="text-emerald-600 dark:text-emerald-400">
+                                    {st.connHostCopied}
+                                  </span>
+                                </>
+                              ) : (
+                                <>
+                                  <Copy className="h-3 w-3" />
+                                  <span>{st.connHostCopy}</span>
+                                </>
+                              )}
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  <ul className="space-y-1 text-[11px] leading-relaxed text-oc-muted">
+                    <li>• {st.connHostTip1}</li>
+                    <li>• {st.connHostTip2}</li>
+                    <li>• {t(st.connHostTip3, { port: systemStatus?.port || '8090' })}</li>
+                  </ul>
+                </section>
+
                 <SecuritySettingsCard />
 
                 <div className="rounded-xl border border-oc-border bg-oc-sidebar/40">

@@ -98,10 +98,10 @@ export function NoteOutline({
         onClick={onClose}
       />
 
-      {/* Minimalist left-side editorial TOC with subtle guide rail */}
+      {/* Minimalist right-side editorial TOC with subtle guide rail */}
       <aside
         data-outline="true"
-        className="group/outline absolute inset-y-0 left-0 z-30 flex w-64 max-w-[80vw] shrink-0 flex-col border-r border-oc-border/40 bg-oc-sidebar shadow-2xl md:static md:z-auto md:w-56 md:bg-oc-bg md:shadow-none"
+        className="group/outline absolute inset-y-0 right-0 z-30 flex w-64 max-w-[80vw] shrink-0 flex-col border-l border-oc-border/40 bg-oc-sidebar shadow-2xl md:static md:z-auto md:w-56 md:bg-oc-bg md:shadow-none"
       >
         <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-10 pt-5">
           {/* Eyebrow label + subtle hover close */}

@@ -200,6 +200,12 @@ function readAuthToken(): string {
   }
 }
 
+export interface HostURLItem {
+  label: string;
+  url: string;
+  kind: 'lan' | 'tailscale';
+}
+
 export interface SystemStatus {
   initialized: boolean;
   hasPassword: boolean;
@@ -211,6 +217,7 @@ export interface SystemStatus {
   closeToTray: boolean;
   allowLan: boolean;
   desktopMode: boolean;
+  hostUrls?: HostURLItem[];
 }
 
 interface AppState {

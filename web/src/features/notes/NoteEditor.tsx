@@ -2825,22 +2825,8 @@ export function NoteEditor({
         )}
       </div>
 
-      {/* Left-side Outline + CodeMirror 6 Mount Point + Resizable Right Cheatsheet */}
+      {/* CodeMirror 6 Mount Point + Right-side Outline / Resizable Cheatsheet */}
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
-        {rightPanel === 'outline' && !zenMode && (
-          <NoteOutline
-            headings={headings}
-            activeLine={activeLine}
-            onJump={(line) => {
-              if (viewRef.current) {
-                ignoreScrollUntilRef.current = performance.now() + 350;
-                jumpToLine(viewRef.current, line);
-                setActiveLine(line);
-              }
-            }}
-            onClose={() => setRightPanel('none')}
-          />
-        )}
         <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
           {activeTable && editorMode !== 'reading' && (
             <div
@@ -2944,6 +2930,20 @@ export function NoteEditor({
             className="min-h-0 min-w-0 flex-1 overflow-hidden"
           />
         </div>
+        {rightPanel === 'outline' && !zenMode && (
+          <NoteOutline
+            headings={headings}
+            activeLine={activeLine}
+            onJump={(line) => {
+              if (viewRef.current) {
+                ignoreScrollUntilRef.current = performance.now() + 350;
+                jumpToLine(viewRef.current, line);
+                setActiveLine(line);
+              }
+            }}
+            onClose={() => setRightPanel('none')}
+          />
+        )}
         {rightPanel === 'cheatsheet' && !zenMode && (
           <>
             <ResizeHandle
