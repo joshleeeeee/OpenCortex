@@ -305,7 +305,20 @@ export const MindMapCanvas = forwardRef<MindMapCanvasHandle, MindMapCanvasProps>
       origY: number;
       isRightButton: boolean;
       moved: boolean;
+      isTouch?: boolean;
+      tappedNodeId?: string | null;
     } | null>(null);
+    const touchPointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+    const pinchRef = useRef<{
+      startDist: number;
+      startMidX: number;
+      startMidY: number;
+      origX: number;
+      origY: number;
+      origZoom: number;
+    } | null>(null);
+    const viewRef = useRef(view);
+    viewRef.current = view;
     const suppressNextContextMenuRef = useRef(false);
 
     const marqueeRef = useRef<{
@@ -1298,8 +1311,74 @@ export const MindMapCanvas = forwardRef<MindMapCanvasHandle, MindMapCanvasProps>
       [clientToWorld, layoutResult.nodes, sheet.rootTopic, sheet.layout]
     );
 
+    const handleCanvasPointerDownCapture = (e: React.PointerEvent<HTMLDivElement>) => {
+      if (e.pointerType !== 'touch' || editingId) return;
+      const targetEl = e.target as HTMLElement | null;
+      if (targetEl?.closest('button, input, textarea, a, [data-inline-format-bar], [data-equation-editor]')) {
+        return;
+      }
+      touchPointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+      if (touchPointersRef.current.size === 2) {
+        // Transition cleanly into two-finger pinch-to-zoom + pan
+        panDragRef.current = null;
+        nodeDragRef.current = null;
+        marqueeRef.current = null;
+        setDragGhost(null);
+        setDropIndicator(null);
+        setMarquee(null);
+
+        const rect = containerRef.current?.getBoundingClientRect();
+        if (!rect) return;
+        const pts = Array.from(touchPointersRef.current.values());
+        const startDist = Math.max(10, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y));
+        const startMidX = (pts[0].x + pts[1].x) / 2 - rect.left;
+        const startMidY = (pts[0].y + pts[1].y) / 2 - rect.top;
+        pinchRef.current = {
+          startDist,
+          startMidX,
+          startMidY,
+          origX: viewRef.current.x,
+          origY: viewRef.current.y,
+          origZoom: viewRef.current.zoom,
+        };
+        for (const pid of touchPointersRef.current.keys()) {
+          try {
+            containerRef.current?.setPointerCapture(pid);
+          } catch {
+            // ignore inactive pointer IDs
+          }
+        }
+      }
+    };
+
     const handleCanvasPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
       if (editingId) return;
+      if (e.pointerType === 'touch') {
+        if (touchPointersRef.current.size >= 2 || pinchRef.current) return;
+        const targetEl = e.target as HTMLElement | null;
+        if (targetEl?.closest('button, input, textarea, a, [data-inline-format-bar], [data-equation-editor]')) {
+          return;
+        }
+        try {
+          e.currentTarget.setPointerCapture(e.pointerId);
+        } catch {
+          // ignore inactive pointer IDs
+        }
+        panDragRef.current = {
+          pointerId: e.pointerId,
+          startX: e.clientX,
+          startY: e.clientY,
+          origX: viewRef.current.x,
+          origY: viewRef.current.y,
+          isRightButton: false,
+          moved: false,
+          isTouch: true,
+          tappedNodeId: null,
+        };
+        return;
+      }
+
       const isRightPan = e.button === 2;
       const isMiddlePan = e.button === 1;
       const isSpacePan = e.button === 0 && spaceHeld;
@@ -1362,6 +1441,26 @@ export const MindMapCanvas = forwardRef<MindMapCanvasHandle, MindMapCanvasProps>
     };
 
     const handleCanvasPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+      if (e.pointerType === 'touch' && touchPointersRef.current.has(e.pointerId)) {
+        touchPointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (touchPointersRef.current.size >= 2 && pinchRef.current) {
+          const rect = containerRef.current?.getBoundingClientRect();
+          if (!rect) return;
+          const pts = Array.from(touchPointersRef.current.values());
+          const currDist = Math.max(10, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y));
+          const currMidX = (pts[0].x + pts[1].x) / 2 - rect.left;
+          const currMidY = (pts[0].y + pts[1].y) / 2 - rect.top;
+          const p = pinchRef.current;
+          const worldX = (p.startMidX - p.origX) / p.origZoom;
+          const worldY = (p.startMidY - p.origY) / p.origZoom;
+          const nextZoom = clampZoom(p.origZoom * (currDist / p.startDist));
+          const nextX = currMidX - worldX * nextZoom;
+          const nextY = currMidY - worldY * nextZoom;
+          setView({ x: nextX, y: nextY, zoom: nextZoom });
+          return;
+        }
+      }
+
       const nodeR = nodeResizeRef.current;
       if (nodeR && nodeR.pointerId === e.pointerId) {
         const dxScreen = e.clientX - nodeR.startX;
@@ -1413,11 +1512,18 @@ export const MindMapCanvas = forwardRef<MindMapCanvasHandle, MindMapCanvasProps>
       if (pan && pan.pointerId === e.pointerId) {
         const dx = e.clientX - pan.startX;
         const dy = e.clientY - pan.startY;
-        if (Math.hypot(dx, dy) > 4) {
+        if (!pan.moved && Math.hypot(dx, dy) > 4) {
           pan.moved = true;
           if (spaceDownRef.current) spaceDraggedRef.current = true;
+          if (pan.isTouch && pan.tappedNodeId) {
+            try {
+              containerRef.current?.setPointerCapture(e.pointerId);
+            } catch {
+              // ignore inactive pointer IDs
+            }
+          }
         }
-        if (pan.moved || !pan.isRightButton) {
+        if (pan.moved || (!pan.isRightButton && !pan.isTouch)) {
           const nextX = pan.origX + dx;
           const nextY = pan.origY + dy;
           setView((prev) => ({
@@ -1460,6 +1566,29 @@ export const MindMapCanvas = forwardRef<MindMapCanvasHandle, MindMapCanvasProps>
     };
 
     const handleCanvasPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+      if (e.pointerType === 'touch') {
+        touchPointersRef.current.delete(e.pointerId);
+        if (pinchRef.current) {
+          if (touchPointersRef.current.size < 2) {
+            pinchRef.current = null;
+            if (touchPointersRef.current.size === 1) {
+              const [[remId, remPt]] = Array.from(touchPointersRef.current.entries());
+              panDragRef.current = {
+                pointerId: remId,
+                startX: remPt.x,
+                startY: remPt.y,
+                origX: viewRef.current.x,
+                origY: viewRef.current.y,
+                isRightButton: false,
+                moved: true,
+                isTouch: true,
+              };
+            }
+          }
+          return;
+        }
+      }
+
       const nodeR = nodeResizeRef.current;
       if (nodeR && nodeR.pointerId === e.pointerId) {
         nodeResizeRef.current = null;
@@ -1529,12 +1658,20 @@ export const MindMapCanvas = forwardRef<MindMapCanvasHandle, MindMapCanvasProps>
       }
 
       if (panDragRef.current && panDragRef.current.pointerId === e.pointerId) {
-        if (panDragRef.current.isRightButton && panDragRef.current.moved) {
+        const pan = panDragRef.current;
+        if (pan.isRightButton && pan.moved) {
           suppressNextContextMenuRef.current = true;
           // Fallback reset in case browser does not emit contextmenu
           window.setTimeout(() => {
             suppressNextContextMenuRef.current = false;
           }, 80);
+        }
+        if (pan.isTouch && !pan.moved) {
+          if (pan.tappedNodeId) {
+            onSelectNodes([pan.tappedNodeId]);
+          } else {
+            onSelectNodes([]);
+          }
         }
         panDragRef.current = null;
         return;
@@ -1671,6 +1808,29 @@ export const MindMapCanvas = forwardRef<MindMapCanvasHandle, MindMapCanvasProps>
       pn: PositionedNode,
       clickedImage = false
     ) => {
+      if (e.pointerType === 'touch') {
+        if (touchPointersRef.current.size >= 2 || pinchRef.current) return;
+        e.stopPropagation();
+        if (editingId && editingId !== pn.id) {
+          commitEditing();
+        }
+        // Defer setPointerCapture until drag crosses 4px so double-tap to edit still fires cleanly.
+        // On touchscreens, single-finger drag anywhere (even starting on a node) pans smoothly;
+        // a tap without drag selects the node on pointerup.
+        panDragRef.current = {
+          pointerId: e.pointerId,
+          startX: e.clientX,
+          startY: e.clientY,
+          origX: viewRef.current.x,
+          origY: viewRef.current.y,
+          isRightButton: false,
+          moved: false,
+          isTouch: true,
+          tappedNodeId: pn.id,
+        };
+        return;
+      }
+
       if (e.button === 1 || e.button === 2 || (e.button === 0 && spaceHeld)) {
         return;
       }
@@ -2166,6 +2326,7 @@ export const MindMapCanvas = forwardRef<MindMapCanvasHandle, MindMapCanvasProps>
         data-map-theme-active={sheetTheme.presetId}
         style={{ backgroundColor: sheetTheme.canvasBg }}
         onKeyDown={handleCanvasKeyDown}
+        onPointerDownCapture={handleCanvasPointerDownCapture}
         onPointerDown={handleCanvasPointerDown}
         onPointerMove={handleCanvasPointerMove}
         onPointerUp={handleCanvasPointerUp}
@@ -2183,7 +2344,7 @@ export const MindMapCanvas = forwardRef<MindMapCanvasHandle, MindMapCanvasProps>
           e.preventDefault();
           setContextMenu({ x: e.clientX, y: e.clientY, nodeId: null });
         }}
-        className={`relative h-full w-full select-none overflow-hidden outline-none transition-colors duration-200 ${
+        className={`relative h-full w-full touch-none select-none overflow-hidden outline-none transition-colors duration-200 ${
           spaceHeld ? 'cursor-grab active:cursor-grabbing' : dragGhost ? 'cursor-grabbing' : 'cursor-default'
         }`}
       >
