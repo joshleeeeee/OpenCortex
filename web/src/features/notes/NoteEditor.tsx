@@ -2342,11 +2342,11 @@ export function NoteEditor({
         <button
           type="button"
           onClick={() => prefixCurrentLine('## ')}
-          className="flex items-center gap-1 rounded px-2 py-1 text-xs hover:bg-oc-elevated hover:text-oc-text"
+          className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded px-2 py-1 text-xs hover:bg-oc-elevated hover:text-oc-text"
           title={messages.editor.toolbarHeadingTitle}
         >
-          <Heading2 className="h-3.5 w-3.5" />
-          <span className="hidden sm:inline">{messages.editor.toolbarHeading}</span>
+          <Heading2 className="h-3.5 w-3.5 shrink-0" />
+          <span className="hidden xl:inline">{messages.editor.toolbarHeading}</span>
         </button>
         <button
           type="button"
@@ -2354,7 +2354,7 @@ export function NoteEditor({
             viewRef.current &&
             toggleInlineMarker(viewRef.current, '**', messages.editor.toolbarBoldFallback)
           }
-          className="rounded px-2 py-1 hover:bg-oc-elevated hover:text-oc-text"
+          className="shrink-0 rounded px-2 py-1 hover:bg-oc-elevated hover:text-oc-text"
           title={messages.editor.toolbarBoldTitle}
         >
           <Bold className="h-3.5 w-3.5" />
@@ -2365,7 +2365,7 @@ export function NoteEditor({
             viewRef.current &&
             toggleInlineMarker(viewRef.current, '*', messages.editor.toolbarItalicFallback)
           }
-          className="rounded px-2 py-1 hover:bg-oc-elevated hover:text-oc-text"
+          className="shrink-0 rounded px-2 py-1 hover:bg-oc-elevated hover:text-oc-text"
           title={messages.editor.toolbarItalicTitle}
         >
           <Italic className="h-3.5 w-3.5" />
@@ -2373,7 +2373,7 @@ export function NoteEditor({
         <button
           type="button"
           onClick={() => viewRef.current && toggleInlineMarker(viewRef.current, '`', 'code')}
-          className="rounded px-2 py-1 hover:bg-oc-elevated hover:text-oc-text"
+          className="shrink-0 rounded px-2 py-1 hover:bg-oc-elevated hover:text-oc-text"
           title={messages.editor.toolbarInlineCodeTitle}
         >
           <Code className="h-3.5 w-3.5" />
@@ -2381,72 +2381,72 @@ export function NoteEditor({
         <button
           type="button"
           onClick={() => viewRef.current && toggleInlineMarker(viewRef.current, '==')}
-          className="rounded px-2 py-1 hover:bg-oc-elevated hover:text-oc-text"
+          className="shrink-0 rounded px-2 py-1 hover:bg-oc-elevated hover:text-oc-text"
           title={messages.editor.toolbarHighlightTitle}
         >
           <Highlighter className="h-3.5 w-3.5" />
         </button>
-        <div className="mx-1 h-3.5 w-px bg-oc-border" />
+        <div className="mx-1 h-3.5 w-px shrink-0 bg-oc-border" />
         <button
           type="button"
           onClick={() => prefixCurrentLine('- [ ] ')}
-          className="flex items-center gap-1 rounded px-2 py-1 text-xs hover:bg-oc-elevated hover:text-oc-text"
+          className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded px-2 py-1 text-xs hover:bg-oc-elevated hover:text-oc-text"
           title={messages.editor.toolbarTodoTitle}
         >
-          <CheckSquare className="h-3.5 w-3.5" />
-          <span className="hidden sm:inline">{messages.editor.toolbarTodo}</span>
+          <CheckSquare className="h-3.5 w-3.5 shrink-0" />
+          <span className="hidden xl:inline">{messages.editor.toolbarTodo}</span>
         </button>
         <button
           type="button"
           onClick={() => prefixCurrentLine('> ')}
-          className="flex items-center gap-1 rounded px-2 py-1 text-xs hover:bg-oc-elevated hover:text-oc-text"
+          className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded px-2 py-1 text-xs hover:bg-oc-elevated hover:text-oc-text"
           title={messages.editor.toolbarQuoteTitle}
         >
-          <Quote className="h-3.5 w-3.5" />
-          <span className="hidden sm:inline">{messages.editor.toolbarQuote}</span>
+          <Quote className="h-3.5 w-3.5 shrink-0" />
+          <span className="hidden xl:inline">{messages.editor.toolbarQuote}</span>
         </button>
         <button
           type="button"
           onClick={() => insertSnippet('\n```go\n\n```\n', 7)}
-          className="flex items-center gap-1 rounded px-2 py-1 text-xs hover:bg-oc-elevated hover:text-oc-text"
+          className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded px-2 py-1 text-xs hover:bg-oc-elevated hover:text-oc-text"
           title={messages.editor.toolbarCodeBlockTitle}
         >
-          <SquareCode className="h-3.5 w-3.5" />
-          <span className="hidden sm:inline">{messages.editor.toolbarCodeBlock}</span>
+          <SquareCode className="h-3.5 w-3.5 shrink-0" />
+          <span className="hidden xl:inline">{messages.editor.toolbarCodeBlock}</span>
         </button>
         <button
           type="button"
           onClick={() => insertSnippet(messages.editor.tableSnippet)}
-          className="flex items-center gap-1 rounded px-2 py-1 text-xs hover:bg-oc-elevated hover:text-oc-text"
+          className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded px-2 py-1 text-xs hover:bg-oc-elevated hover:text-oc-text"
           title={messages.editor.toolbarTableTitle}
         >
-          <Table2 className="h-3.5 w-3.5" />
-          <span className="hidden sm:inline">{messages.editor.toolbarTable}</span>
+          <Table2 className="h-3.5 w-3.5 shrink-0" />
+          <span className="hidden xl:inline">{messages.editor.toolbarTable}</span>
         </button>
         <button
           type="button"
           disabled={uploading}
           onClick={() => openMediaPicker('all')}
-          className="flex items-center gap-1 rounded px-2 py-1 text-xs hover:bg-oc-elevated hover:text-oc-text disabled:opacity-50"
+          className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded px-2 py-1 text-xs hover:bg-oc-elevated hover:text-oc-text disabled:opacity-50"
           title={messages.editor.uploadMediaTitle}
         >
           {uploading ? (
-            <Loader2 className="h-3.5 w-3.5 animate-spin text-oc-accent" />
+            <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-oc-accent" />
           ) : (
-            <ImagePlus className="h-3.5 w-3.5" />
+            <ImagePlus className="h-3.5 w-3.5 shrink-0" />
           )}
-          <span className="hidden sm:inline">
+          <span className="hidden xl:inline">
             {uploading ? messages.editor.uploading : messages.editor.insertMedia}
           </span>
         </button>
           </>
         )}
 
-        <div className="ml-auto flex shrink-0 items-center gap-1">
+        <div className="ml-auto flex shrink-0 items-center gap-1 pl-2">
           <button
             type="button"
             onClick={() => toggleRightPanel('outline')}
-            className={`flex shrink-0 items-center gap-1 rounded px-2 py-1 text-xs font-medium transition ${
+            className={`flex shrink-0 items-center gap-1 whitespace-nowrap rounded px-2 py-1 text-xs font-medium transition ${
               rightPanel === 'outline'
                 ? 'bg-oc-accent/15 text-oc-accent'
                 : 'hover:bg-oc-elevated hover:text-oc-text'
@@ -2454,14 +2454,14 @@ export function NoteEditor({
             title={messages.editor.outlineTitle}
             aria-pressed={rightPanel === 'outline'}
           >
-            <ListTree className="h-3.5 w-3.5" />
+            <ListTree className="h-3.5 w-3.5 shrink-0" />
             <span>{messages.editor.outline}</span>
           </button>
 
           <button
             type="button"
             onClick={() => toggleRightPanel('cheatsheet')}
-            className={`flex shrink-0 items-center gap-1 rounded px-2 py-1 text-xs font-medium transition ${
+            className={`flex shrink-0 items-center gap-1 whitespace-nowrap rounded px-2 py-1 text-xs font-medium transition ${
               rightPanel === 'cheatsheet'
                 ? 'bg-oc-accent/15 text-oc-accent'
                 : 'hover:bg-oc-elevated hover:text-oc-text'
@@ -2469,7 +2469,7 @@ export function NoteEditor({
             title={messages.editor.cheatsheetTitle}
             aria-pressed={rightPanel === 'cheatsheet'}
           >
-            <BookOpen className="h-3.5 w-3.5" />
+            <BookOpen className="h-3.5 w-3.5 shrink-0" />
             <span>{messages.editor.cheatsheet}</span>
           </button>
         </div>
@@ -2639,8 +2639,8 @@ export function NoteEditor({
       </div>
 
       {/* Bottom Status Bar */}
-      <footer className="flex shrink-0 items-center justify-between border-t border-oc-border bg-oc-sidebar/75 px-4 py-1 text-[11px] text-oc-muted">
-        <div className="flex items-center gap-3 tabular-nums">
+      <footer className="flex shrink-0 items-center justify-between gap-4 overflow-hidden border-t border-oc-border bg-oc-sidebar/75 px-4 py-1 text-[11px] text-oc-muted">
+        <div className="flex shrink-0 items-center gap-3 whitespace-nowrap tabular-nums">
           <span className="rounded bg-oc-elevated px-1.5 py-0.5 text-[10px] font-medium text-oc-text/85">
             {editorMode === 'reading'
               ? messages.editor.footerModeReading
@@ -2657,7 +2657,7 @@ export function NoteEditor({
             </span>
           )}
         </div>
-        <div className="hidden truncate text-oc-muted/80 lg:block">
+        <div className="hidden min-w-0 truncate text-oc-muted/80 xl:block">
           {messages.editor.footerHint}
         </div>
       </footer>
