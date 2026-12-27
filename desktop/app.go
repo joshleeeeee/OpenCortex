@@ -507,11 +507,15 @@ func (a *App) tryWindowsSelfReplace(exePath string, rawURL string) error {
 		return err
 	}
 
+	// Release the HTTP port (:8090) and SQLite lock BEFORE launching the new process
+	// so the updated instance can immediately bind :8090 cleanly.
+	_ = a.srv.Close()
+
 	if err := exec.Command(exePath).Start(); err != nil {
 		return fmt.Errorf("failed to relaunch updated app: %w", err)
 	}
 	go func() {
-		time.Sleep(350 * time.Millisecond)
+		time.Sleep(150 * time.Millisecond)
 		a.quitApp()
 	}()
 	return nil

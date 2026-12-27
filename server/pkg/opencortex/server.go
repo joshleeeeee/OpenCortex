@@ -6,6 +6,7 @@ import (
 	"io"
 	"io/fs"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -95,8 +96,22 @@ func Start(opts Options) (*Instance, error) {
 	}
 
 	go func() {
+		var ln net.Listener
+		var listenErr error
+		// Retry briefly in case a previous instance is still releasing the port during fast restart/upgrade.
+		for attempt := 0; attempt < 12; attempt++ {
+			ln, listenErr = net.Listen("tcp", ":"+listenPort)
+			if listenErr == nil {
+				break
+			}
+			time.Sleep(300 * time.Millisecond)
+		}
+		if listenErr != nil {
+			log.Printf("warning: background HTTP server failed to bind :%s: %v", listenPort, listenErr)
+			return
+		}
 		log.Printf("OpenCortex v%s listening on http://localhost:%s (initialized=%v)", config.Version, listenPort, status.Initialized)
-		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Printf("warning: background HTTP server stopped: %v", err)
 		}
 	}()
