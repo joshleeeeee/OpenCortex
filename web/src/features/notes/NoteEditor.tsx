@@ -31,12 +31,15 @@ import {
   Download,
   ExternalLink,
   Eye,
+  FileDown,
+  FileText,
   Film,
   GitBranch,
   Heading1,
   Heading2,
   Heading3,
   Highlighter,
+  Image as ImageIcon,
   ImagePlus,
   Italic,
   Link2,
@@ -76,6 +79,7 @@ import {
   type EditorFontSize,
   type EditorMode,
   type EditorWidth,
+  getEffectiveUiZoom,
   useAppStore,
 } from '../../stores/useAppStore';
 import { getThemePreset, type ThemePreset, type ThemePresetId } from '../../themes/presets';
@@ -95,6 +99,7 @@ import {
   navigateTableCell,
 } from './markdownUtils';
 import { MarkdownCheatsheet } from './MarkdownCheatsheet';
+import { exportNoteAsLongPng, exportNoteAsPdf } from './noteExport';
 import { extractHeadings, NoteOutline } from './NoteOutline';
 import {
   detectSlashTrigger,
@@ -591,6 +596,9 @@ export function NoteEditor({
   const forcePlainPasteRef = useRef(false);
   const [slashMenu, setSlashMenu] = useState<SlashMenuState | null>(null);
   const [copiedAll, setCopiedAll] = useState(false);
+  const [exportMenuOpen, setExportMenuOpen] = useState(false);
+  const [exportingFormat, setExportingFormat] = useState<'png' | 'pdf' | null>(null);
+  const exportMenuRef = useRef<HTMLDivElement | null>(null);
   const [isRenamingTitle, setIsRenamingTitle] = useState(false);
   const [renameDraft, setRenameDraft] = useState('');
   const [renameSubmitting, setRenameSubmitting] = useState(false);
@@ -1395,6 +1403,18 @@ export function NoteEditor({
         onSelect: () => handleExportMd(),
       },
       {
+        id: 'export-png',
+        label: cm.exportLongPng,
+        icon: ImageIcon,
+        onSelect: () => void handleExportLongPng(),
+      },
+      {
+        id: 'export-pdf',
+        label: cm.exportPdf,
+        icon: FileDown,
+        onSelect: () => void handleExportPdf(),
+      },
+      {
         id: 'save-now',
         label: cm.saveNow,
         icon: Save,
@@ -1430,6 +1450,18 @@ export function NoteEditor({
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [setRightPanel]);
+
+  // Dismiss export dropdown on outside click
+  useEffect(() => {
+    if (!exportMenuOpen) return;
+    const onMouseDown = (e: MouseEvent) => {
+      if (exportMenuRef.current && !exportMenuRef.current.contains(e.target as Node)) {
+        setExportMenuOpen(false);
+      }
+    };
+    window.addEventListener('mousedown', onMouseDown);
+    return () => window.removeEventListener('mousedown', onMouseDown);
+  }, [exportMenuOpen]);
 
   // Dismiss slash menu on outside mousedown
   useEffect(() => {
@@ -2064,6 +2096,7 @@ export function NoteEditor({
   };
 
   const handleExportMd = () => {
+    setExportMenuOpen(false);
     const text = viewRef.current ? viewRef.current.state.doc.toString() : docText;
     const blob = new Blob([text], { type: 'text/markdown;charset=utf-8' });
     const url = URL.createObjectURL(blob);
@@ -2074,6 +2107,44 @@ export function NoteEditor({
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
+  };
+
+  const handleExportLongPng = async () => {
+    setExportMenuOpen(false);
+    setExportingFormat('png');
+    setUploadError(null);
+    try {
+      const text = viewRef.current ? viewRef.current.state.doc.toString() : docText;
+      await exportNoteAsLongPng(
+        title || 'note',
+        text,
+        getThemePreset(activePresetId),
+        resolvedLanguage
+      );
+    } catch (err) {
+      setUploadError(err instanceof Error ? err.message : messages.editor.exportFailed);
+    } finally {
+      setExportingFormat(null);
+    }
+  };
+
+  const handleExportPdf = async () => {
+    setExportMenuOpen(false);
+    setExportingFormat('pdf');
+    setUploadError(null);
+    try {
+      const text = viewRef.current ? viewRef.current.state.doc.toString() : docText;
+      await exportNoteAsPdf(
+        title || 'note',
+        text,
+        getThemePreset(activePresetId),
+        resolvedLanguage
+      );
+    } catch (err) {
+      setUploadError(err instanceof Error ? err.message : messages.editor.exportFailed);
+    } finally {
+      setExportingFormat(null);
+    }
   };
 
   const hasDraggedFiles = (e: React.DragEvent) =>
@@ -2271,15 +2342,51 @@ export function NoteEditor({
             )}
           </button>
 
-          <button
-            type="button"
-            onClick={handleExportMd}
-            className="hidden rounded-lg p-1.5 text-oc-muted hover:bg-oc-elevated hover:text-oc-text sm:flex"
-            title={messages.editor.exportMdTitle}
-            aria-label={messages.editor.exportMdAria}
-          >
-            <Download className="h-4 w-4" />
-          </button>
+          <div ref={exportMenuRef} className="relative hidden sm:flex">
+            <button
+              type="button"
+              disabled={exportingFormat !== null}
+              onClick={() => setExportMenuOpen((v) => !v)}
+              className="rounded-lg p-1.5 text-oc-muted hover:bg-oc-elevated hover:text-oc-text disabled:opacity-50"
+              title={messages.editor.exportMenuTitle}
+              aria-label={messages.editor.exportMenuTitle}
+              aria-expanded={exportMenuOpen}
+            >
+              {exportingFormat !== null ? (
+                <Loader2 className="h-4 w-4 animate-spin text-oc-accent" />
+              ) : (
+                <Download className="h-4 w-4" />
+              )}
+            </button>
+            {exportMenuOpen && (
+              <div className="absolute right-0 top-full z-40 mt-1.5 w-48 rounded-xl border border-oc-border bg-oc-bg p-1 shadow-xl">
+                <button
+                  type="button"
+                  onClick={handleExportMd}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-oc-text transition hover:bg-oc-elevated"
+                >
+                  <FileText className="h-3.5 w-3.5 text-oc-muted" />
+                  <span>{messages.editor.exportMdTitle}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleExportLongPng()}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-oc-text transition hover:bg-oc-elevated"
+                >
+                  <ImageIcon className="h-3.5 w-3.5 text-oc-muted" />
+                  <span>{messages.editor.exportLongPng}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleExportPdf()}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-oc-text transition hover:bg-oc-elevated"
+                >
+                  <FileDown className="h-3.5 w-3.5 text-oc-muted" />
+                  <span>{messages.editor.exportPdf}</span>
+                </button>
+              </div>
+            )}
+          </div>
 
           <div className="mx-0.5 h-4 w-px bg-oc-border" />
 
@@ -2692,16 +2799,17 @@ export function NoteEditor({
           }}
           onMouseLeave={() => handleLinkHover(null)}
           onMouseDown={(e) => e.preventDefault()}
-          style={{
-            left: Math.min(
-              Math.max(12, linkPopover.rect.left),
-              typeof window !== 'undefined' ? window.innerWidth - 320 : linkPopover.rect.left
-            ),
-            top:
-              linkPopover.rect.top > 56
-                ? linkPopover.rect.top - 38
-                : linkPopover.rect.bottom + 6,
-          }}
+          style={(() => {
+            const z = getEffectiveUiZoom();
+            const vw = typeof window !== 'undefined' ? window.innerWidth / z : 1200;
+            const rLeft = linkPopover.rect.left / z;
+            const rTop = linkPopover.rect.top / z;
+            const rBottom = linkPopover.rect.bottom / z;
+            return {
+              left: Math.min(Math.max(12, rLeft), vw - 320),
+              top: rTop > 56 ? rTop - 38 : rBottom + 6,
+            };
+          })()}
           className="fixed z-50 flex max-w-[310px] items-center gap-1 rounded-lg border border-oc-border bg-oc-bg/95 px-2 py-1 text-xs shadow-lg backdrop-blur"
         >
           <span

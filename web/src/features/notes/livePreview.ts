@@ -25,6 +25,7 @@ import 'katex/dist/katex.min.css';
 import { formatMessage, getMessages, type ResolvedLanguage } from '../../i18n';
 import { resolveAssetUrl } from '../../services/api';
 import { openExternalUrl } from '../../services/desktop';
+import { getEffectiveUiZoom } from '../../stores/useAppStore';
 import { getThemePreset, type ThemePresetId } from '../../themes/presets';
 import { codeLanguageOptions } from './codeLanguages';
 import {
@@ -435,16 +436,23 @@ class CodeFenceBadgeWidget extends WidgetType {
         e.stopPropagation();
         closeCodeLangMenu();
 
+        const z = getEffectiveUiZoom();
         const rect = pill.getBoundingClientRect();
+        const vw = window.innerWidth / z;
+        const vh = window.innerHeight / z;
+        const rLeft = rect.left / z;
+        const rTop = rect.top / z;
+        const rBottom = rect.bottom / z;
+
         const menu = document.createElement('div');
         menu.className = 'oc-cm-lang-menu';
-        const left = Math.min(rect.left, window.innerWidth - 210);
-        const openAbove = rect.bottom + 240 > window.innerHeight && rect.top > 240;
+        const left = Math.min(rLeft, vw - 210);
+        const openAbove = rBottom + 240 > vh && rTop > 240;
         menu.style.left = `${Math.max(8, left)}px`;
         if (openAbove) {
-          menu.style.bottom = `${window.innerHeight - rect.top + 4}px`;
+          menu.style.bottom = `${vh - rTop + 4}px`;
         } else {
-          menu.style.top = `${rect.bottom + 4}px`;
+          menu.style.top = `${rBottom + 4}px`;
         }
 
         const input = document.createElement('input');
