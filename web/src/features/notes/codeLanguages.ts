@@ -181,4 +181,72 @@ export const curatedCodeLanguages: LanguageDescription[] = [
     extensions: ['kt', 'kts'],
     load: () => import('@codemirror/legacy-modes/mode/clike').then((m) => legacy(m.kotlin)),
   }),
+  LanguageDescription.of({
+    name: 'Protobuf',
+    alias: ['proto'],
+    extensions: ['proto'],
+    load: () =>
+      import('@codemirror/legacy-modes/mode/protobuf').then((m) => legacy(m.protobuf)),
+  }),
+  LanguageDescription.of({
+    name: 'Lisp',
+    alias: ['commonlisp', 'cl', 'elisp'],
+    extensions: ['lisp', 'lsp', 'cl', 'el'],
+    load: () =>
+      import('@codemirror/legacy-modes/mode/commonlisp').then((m) => legacy(m.commonLisp)),
+  }),
+  LanguageDescription.of({
+    name: 'Clojure',
+    alias: ['clj', 'cljs', 'edn'],
+    extensions: ['clj', 'cljs', 'cljc', 'edn'],
+    load: () =>
+      import('@codemirror/legacy-modes/mode/clojure').then((m) => legacy(m.clojure)),
+  }),
+  LanguageDescription.of({
+    name: 'Scheme',
+    alias: ['scm', 'racket'],
+    extensions: ['scm', 'ss', 'rkt'],
+    load: () =>
+      import('@codemirror/legacy-modes/mode/scheme').then((m) => legacy(m.scheme)),
+  }),
+  LanguageDescription.of({
+    name: 'Lua',
+    extensions: ['lua'],
+    load: () => import('@codemirror/legacy-modes/mode/lua').then((m) => legacy(m.lua)),
+  }),
+  LanguageDescription.of({
+    name: 'Haskell',
+    alias: ['hs'],
+    extensions: ['hs', 'lhs'],
+    load: () =>
+      import('@codemirror/legacy-modes/mode/haskell').then((m) => legacy(m.haskell)),
+  }),
+  LanguageDescription.of({
+    name: 'Scala',
+    extensions: ['scala', 'sc'],
+    load: () =>
+      import('@codemirror/legacy-modes/mode/clike').then((m) => legacy(m.scala)),
+  }),
+  LanguageDescription.of({
+    name: 'CMake',
+    extensions: ['cmake'],
+    filename: /CMakeLists\.txt/i,
+    load: () => import('@codemirror/legacy-modes/mode/cmake').then((m) => legacy(m.cmake)),
+  }),
+];
+
+export interface CodeLanguageOption {
+  id: string;
+  label: string;
+  aliases: string[];
+}
+
+export const codeLanguageOptions: CodeLanguageOption[] = [
+  { id: '', label: 'Plain Text', aliases: ['text', 'txt', 'plain'] },
+  { id: 'mermaid', label: 'Mermaid', aliases: ['diagram', 'flowchart'] },
+  ...curatedCodeLanguages.map((desc) => ({
+    id: (desc.extensions[0] || desc.alias[0] || desc.name).toLowerCase(),
+    label: desc.name,
+    aliases: [...desc.alias, ...desc.extensions].map((a) => a.toLowerCase()),
+  })),
 ];

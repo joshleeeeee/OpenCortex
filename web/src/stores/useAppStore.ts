@@ -49,6 +49,7 @@ const STORAGE_MM_CODE_THEME = 'opencortex.mindmapCodeTheme';
 const STORAGE_MM_CODE_TAB_SIZE = 'opencortex.mindmapCodeTabSize';
 const STORAGE_MM_CODE_LINE_NUMBERS = 'opencortex.mindmapCodeLineNumbers';
 const STORAGE_UI_ZOOM = 'opencortex.uiZoom';
+const STORAGE_EXPORT_WATERMARK = 'opencortex.exportWatermark';
 
 const UI_ZOOM_MIN = 0.8;
 const UI_ZOOM_MAX = 1.5;
@@ -149,10 +150,20 @@ function readSidebarCollapsed(): boolean {
   return readStorage(STORAGE_SIDEBAR_COLLAPSED) === 'true';
 }
 
+function isMobileViewport(): boolean {
+  return typeof window !== 'undefined' && window.innerWidth < 768;
+}
+
 function readRightPanel(): RightPanel {
+  if (isMobileViewport()) return 'none';
   const raw = readStorage(STORAGE_RIGHT_PANEL);
   if (raw === 'outline' || raw === 'cheatsheet' || raw === 'none') return raw;
   return 'outline';
+}
+
+function readMindmapInspectorOpen(): boolean {
+  if (isMobileViewport()) return false;
+  return readStorage(STORAGE_MM_INSPECTOR_OPEN) !== 'false';
 }
 
 function clamp(value: number, min: number, max: number): number {
@@ -199,6 +210,12 @@ function readAuthToken(): string {
   }
 }
 
+export interface HostURLItem {
+  label: string;
+  url: string;
+  kind: 'lan' | 'tailscale';
+}
+
 export interface SystemStatus {
   initialized: boolean;
   hasPassword: boolean;
@@ -210,6 +227,7 @@ export interface SystemStatus {
   closeToTray: boolean;
   allowLan: boolean;
   desktopMode: boolean;
+  hostUrls?: HostURLItem[];
 }
 
 interface AppState {
@@ -244,6 +262,12 @@ interface AppState {
   mindmapCodeTabSize: 2 | 4 | 8;
   mindmapCodeLineNumbers: boolean;
   uiZoom: number;
+  exportWatermark: boolean;
+  setExportWatermark: (enabled: boolean) => void;
+  toggleExportWatermark: () => void;
+  zenMode: boolean;
+  setZenMode: (enabled: boolean) => void;
+  toggleZenMode: () => void;
   setUiZoom: (zoom: number) => void;
   zoomInUi: () => void;
   zoomOutUi: () => void;
@@ -293,6 +317,19 @@ export const useAppStore = create<AppState>((set, get) => ({
   mindmapCodeTabSize: readCodeTabSize(),
   mindmapCodeLineNumbers: readStorage(STORAGE_MM_CODE_LINE_NUMBERS) !== 'false',
   uiZoom: initialUiZoom,
+  exportWatermark: readStorage(STORAGE_EXPORT_WATERMARK) === 'true',
+  setExportWatermark: (enabled) => {
+    writeStorage(STORAGE_EXPORT_WATERMARK, enabled ? 'true' : 'false');
+    set({ exportWatermark: enabled });
+  },
+  toggleExportWatermark: () => {
+    const next = !get().exportWatermark;
+    writeStorage(STORAGE_EXPORT_WATERMARK, next ? 'true' : 'false');
+    set({ exportWatermark: next });
+  },
+  zenMode: false,
+  setZenMode: (enabled) => set({ zenMode: enabled }),
+  toggleZenMode: () => set((s) => ({ zenMode: !s.zenMode })),
   setUiZoom: (zoom) => {
     const next = clampUiZoom(zoom);
     writeStorage(STORAGE_UI_ZOOM, next === 1.0 ? '' : String(next));
@@ -329,7 +366,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   rightPanelWidth: readPanelWidth(STORAGE_RIGHT_PANEL_WIDTH, 300, 220, 480),
   mindmapSidebarCollapsed: readStorage(STORAGE_MM_SIDEBAR_COLLAPSED) === 'true',
   mindmapSidebarWidth: readPanelWidth(STORAGE_MM_SIDEBAR_WIDTH, 260, 200, 420),
-  mindmapInspectorOpen: readStorage(STORAGE_MM_INSPECTOR_OPEN) !== 'false',
+  mindmapInspectorOpen: readMindmapInspectorOpen(),
   mindmapInspectorWidth: readPanelWidth(STORAGE_MM_INSPECTOR_WIDTH, 300, 240, 440),
   mindmapWheelMode: readStorage(STORAGE_MM_WHEEL_MODE) === 'zoom' ? 'zoom' : 'pan',
   setActiveTab: (activeTab) => {

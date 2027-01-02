@@ -16,6 +16,7 @@ import {
 import { useAppStore } from '../../stores/useAppStore';
 import { ResizeHandle } from '../../components/ResizeHandle';
 import { useI18n } from '../../i18n';
+import { saveBlobFile } from '../../services/desktop';
 import { FileTree } from './FileTree';
 import { ImageLightbox } from './ImageLightbox';
 import { NoteEditor } from './NoteEditor';
@@ -60,6 +61,7 @@ function HighlightedSnippet({ text, query }: { text: string; query: string }) {
 export function NotesPage() {
   const { messages, t } = useI18n();
   const sidebarCollapsed = useAppStore((s) => s.notesSidebarCollapsed);
+  const zenMode = useAppStore((s) => s.zenMode);
   const toggleDesktopSidebar = useAppStore((s) => s.toggleNotesSidebar);
   const setDesktopSidebarCollapsed = useAppStore((s) => s.setNotesSidebarCollapsed);
   const sidebarWidth = useAppStore((s) => s.sidebarWidth);
@@ -356,14 +358,8 @@ export function NotesPage() {
     if (node.type !== 'file') return;
     const file = await fetchNoteFile(node.path);
     const blob = new Blob([file.content], { type: 'text/markdown;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = node.name.endsWith('.md') ? node.name : `${node.name}.md`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    const filename = node.name.endsWith('.md') ? node.name : `${node.name}.md`;
+    await saveBlobFile(blob, filename, 'Markdown (*.md)', '*.md');
   };
 
   const isSearching = searchQuery.trim().length > 0;
@@ -387,7 +383,7 @@ export function NotesPage() {
             ? 'transition-none'
             : 'transition-[transform,width,border-color] duration-200'
         } ${sidebarOpen ? 'translate-x-0 shadow-xl' : '-translate-x-full'} ${
-          sidebarCollapsed
+          sidebarCollapsed || zenMode
             ? 'md:w-0 md:overflow-hidden md:border-r-0 md:opacity-0 md:pointer-events-none'
             : 'md:w-[var(--sidebar-w)] md:opacity-100'
         }`}
@@ -489,7 +485,7 @@ export function NotesPage() {
         </div>
       </aside>
 
-      {!sidebarCollapsed && (
+      {!sidebarCollapsed && !zenMode && (
         <ResizeHandle
           direction="left"
           width={sidebarWidth}

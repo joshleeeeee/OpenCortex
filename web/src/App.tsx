@@ -9,6 +9,7 @@ import { NotesPage } from './features/notes/NotesPage';
 import { SetupWizard } from './features/onboarding/SetupWizard';
 import { TodoPage } from './features/todo/TodoPage';
 import { fetchSystemStatus, verifyAuth } from './services/api';
+import { isDesktopApp } from './services/desktop';
 import { type SystemStatus, useAppStore } from './stores/useAppStore';
 
 export default function App() {
@@ -63,6 +64,21 @@ export default function App() {
     void bootstrap();
   }, [bootstrap]);
 
+  // Auto-collapse right overlay panels when entering mobile viewport so content is never obscured.
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia('(max-width: 767px)');
+    const collapseOnMobile = (matches: boolean) => {
+      if (matches) {
+        useAppStore.setState({ rightPanel: 'none', mindmapInspectorOpen: false });
+      }
+    };
+    collapseOnMobile(mq.matches);
+    const onChange = (e: MediaQueryListEvent) => collapseOnMobile(e.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+
   useEffect(() => {
     const rt = (
       window as unknown as {
@@ -92,6 +108,19 @@ export default function App() {
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
+      // Block leftover browser shortcuts in desktop WebView2 so the app feels 100% native
+      if (isDesktopApp()) {
+        const keyLower = e.key.toLowerCase();
+        if (
+          e.key === 'F5' ||
+          ((e.ctrlKey || e.metaKey) && !e.altKey && (keyLower === 'r' || keyLower === 'p'))
+        ) {
+          e.preventDefault();
+          e.stopPropagation();
+          return;
+        }
+      }
+
       if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
       const st = useAppStore.getState();
       if (e.key === '+' || e.key === '=' || e.code === 'Equal' || e.code === 'NumpadAdd') {

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Copy, Minus, Square, X } from 'lucide-react';
+import { AppLogo } from './AppLogo';
 import {
   isDesktopApp,
   windowClose,
@@ -45,12 +46,7 @@ export function TitleBar() {
       className="flex h-8 shrink-0 select-none items-center justify-between border-b border-oc-border/70 bg-oc-rail pl-3 text-oc-text"
     >
       <div className="flex items-center gap-2">
-        <img
-          src="/appicon.png"
-          alt="OpenCortex"
-          className="h-[18px] w-[18px] shrink-0 rounded-[4px] object-contain"
-          draggable={false}
-        />
+        <AppLogo className="h-[18px] w-[18px] shrink-0 rounded-[4px]" />
         <span className="text-xs font-medium tracking-tight text-oc-muted">OpenCortex</span>
       </div>
 

@@ -611,3 +611,16 @@ func moveFile(src, dst string) error {
 	_ = os.Remove(src)
 	return nil
 }
+
+func RemoteImageName(baseName, contentType string) string {
+	ext := strings.ToLower(filepath.Ext(baseName))
+	if _, ok := extMimeMap[ext]; !ok {
+		if mapped, ok := mimeExtMap[contentType]; ok {
+			baseName = strings.TrimSuffix(baseName, ext) + mapped
+		} else {
+			baseName = baseName + ".png"
+		}
+	}
+
+	return baseName
+}

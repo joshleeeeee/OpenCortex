@@ -328,7 +328,6 @@ export function useTodoWorkspace() {
   };
 
   const handleDeleteList = async (id: string) => {
-    if (!window.confirm(tw.deleteListConfirm)) return;
     try {
       await deleteTodoList(id);
       setLists((prev) => prev.filter((l) => l.id !== id));

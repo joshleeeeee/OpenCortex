@@ -338,10 +338,10 @@ export function MindMapTree({
                 />
               </>
             )}
-            <span className="truncate">{displayName}</span>
+            <span className="truncate" title={displayName}>{displayName}</span>
           </button>
 
-          <div className="flex shrink-0 items-center opacity-100 transition md:opacity-0 md:group-hover:opacity-100 md:focus-within:opacity-100">
+          <div className="flex shrink-0 items-center md:hidden md:group-hover:flex md:focus-within:flex">
             {isFolder && (
               <button
                 type="button"

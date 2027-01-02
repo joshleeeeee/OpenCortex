@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Eye, EyeOff, FolderOpen, Loader2, Lock, Monitor, Moon, Sun } from 'lucide-react';
 import { useI18n } from '../../i18n';
+import { AppLogo } from '../../components/AppLogo';
 import { submitSetup } from '../../services/api';
 import { isDesktopApp, pickVaultDirectory } from '../../services/desktop';
 import { type SystemStatus, useAppStore } from '../../stores/useAppStore';
@@ -76,12 +77,7 @@ export function SetupWizard({ status, onComplete }: SetupWizardProps) {
         {/* Header */}
         <div className="flex items-start justify-between gap-4">
           <div className="flex items-center gap-3.5">
-            <img
-              src="/appicon.png"
-              alt="OpenCortex"
-              className="h-12 w-12 shrink-0 rounded-2xl object-contain shadow-sm"
-              draggable={false}
-            />
+            <AppLogo className="h-12 w-12 shrink-0 rounded-2xl" />
             <div>
               <h1 className="text-lg font-bold tracking-tight text-oc-text">{ob.title}</h1>
               <p className="mt-0.5 text-xs leading-relaxed text-oc-muted">{ob.subtitle}</p>

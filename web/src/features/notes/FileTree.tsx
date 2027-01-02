@@ -6,6 +6,7 @@ import {
   Clock,
   Copy,
   Download,
+  ExternalLink,
   FilePlus,
   FileText,
   Folder,
@@ -13,6 +14,7 @@ import {
   FolderOpen,
   FolderPlus,
   Link2,
+  MoreHorizontal,
   Pencil,
   RefreshCw,
   Trash2,
@@ -20,6 +22,7 @@ import {
   X,
 } from 'lucide-react';
 import { ContextMenu, type ContextMenuEntry } from '../../components/ContextMenu';
+import { isDesktopApp, revealInFileExplorer } from '../../services/desktop';
 import type { NoteTreeNode, TreeSortMode } from '../../services/notesApi';
 import { useI18n } from '../../i18n';
 
@@ -268,12 +271,23 @@ export function FileTree({
           onSelect: onRefresh,
         });
       }
+      if (isDesktopApp()) {
+        entries.push(
+          { type: 'separator', id: 'blank-sep-3' },
+          {
+            id: 'blank-reveal',
+            label: cm.revealInExplorer,
+            icon: ExternalLink,
+            onSelect: () => void revealInFileExplorer('notes', '').catch(() => undefined),
+          }
+        );
+      }
       return entries;
     }
 
     if (target.type === 'folder') {
       const isExp = expanded.has(target.path);
-      return [
+      const folderEntries: ContextMenuEntry[] = [
         {
           id: 'folder-new-note',
           label: cm.newNote,
@@ -311,6 +325,16 @@ export function FileTree({
           icon: Link2,
           onSelect: () => copyPathToClipboard(target.path),
         },
+      ];
+      if (isDesktopApp()) {
+        folderEntries.push({
+          id: 'folder-reveal',
+          label: cm.revealInExplorer,
+          icon: ExternalLink,
+          onSelect: () => void revealInFileExplorer('notes', target.path).catch(() => undefined),
+        });
+      }
+      folderEntries.push(
         { type: 'separator', id: 'folder-sep-2' },
         {
           id: 'folder-delete',
@@ -318,8 +342,9 @@ export function FileTree({
           icon: Trash2,
           danger: true,
           onSelect: () => setDeleteTarget(target),
-        },
-      ];
+        }
+      );
+      return folderEntries;
     }
 
     // File node
@@ -360,6 +385,14 @@ export function FileTree({
         onSelect: () => copyPathToClipboard(target.path),
       }
     );
+    if (isDesktopApp()) {
+      fileEntries.push({
+        id: 'file-reveal',
+        label: cm.revealInExplorer,
+        icon: ExternalLink,
+        onSelect: () => void revealInFileExplorer('notes', target.path).catch(() => undefined),
+      });
+    }
     if (onExportFile) {
       fileEntries.push({
         id: 'file-export',
@@ -480,11 +513,26 @@ export function FileTree({
                 />
               </>
             )}
-            <span className="truncate">{displayName}</span>
+            <span className="truncate" title={displayName}>{displayName}</span>
           </button>
 
-          {/* Hover actions (always visible on touch/mobile screens) */}
-          <div className="flex shrink-0 items-center opacity-100 transition md:opacity-0 md:group-hover:opacity-100 md:focus-within:opacity-100">
+          {/* Mobile single overflow menu button (keeps filenames readable & avoids accidental deletes) */}
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              const rect = e.currentTarget.getBoundingClientRect();
+              setContextMenu({ x: rect.right, y: rect.bottom + 4, target: node });
+            }}
+            className="flex shrink-0 rounded p-1 text-oc-muted hover:bg-oc-border/70 hover:text-oc-text md:hidden"
+            title={messages.fileTree.renameTitle}
+            aria-label={messages.fileTree.renameTitle}
+          >
+            <MoreHorizontal className="h-3.5 w-3.5" />
+          </button>
+
+          {/* Desktop hover actions (take zero width until hovered) */}
+          <div className="hidden shrink-0 items-center md:group-hover:flex md:focus-within:flex">
             {isFolder && (
               <button
                 type="button"

@@ -134,11 +134,37 @@ export async function submitSetup(payload: SetupPayload): Promise<SetupResponse>
   });
 }
 
+export interface VaultMigrateResponse {
+  ok: boolean;
+  vaultDir: string;
+  previousDir: string;
+  filesCopied: number;
+  bytesCopied: number;
+  sourceRemoved: boolean;
+}
+
 export async function switchVault(vaultDir: string): Promise<{ ok: boolean; vaultDir: string }> {
   return apiFetch<{ ok: boolean; vaultDir: string }>('/api/system/vault', {
     method: 'POST',
     body: JSON.stringify({ vaultDir }),
   });
+}
+
+export async function migrateVault(
+  targetDir: string,
+  removeSource: boolean
+): Promise<VaultMigrateResponse> {
+  return apiFetch<VaultMigrateResponse>('/api/system/vault/migrate', {
+    method: 'POST',
+    body: JSON.stringify({ targetDir, removeSource }),
+  });
+}
+
+export function getVaultExportUrl(): string {
+  const { serverUrl, authToken } = useAppStore.getState();
+  const base = serverUrl.replace(/\/+$/, '');
+  const path = `${base}/api/system/vault/export`;
+  return authToken ? `${path}?token=${encodeURIComponent(authToken)}` : path;
 }
 
 export async function updateSystemPreferences(prefs: {

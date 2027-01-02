@@ -3,7 +3,9 @@ package api
 import (
 	"crypto/subtle"
 	"errors"
+	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -15,18 +17,102 @@ import (
 	"github.com/opencortex-dev/opencortex/server/internal/module/mindmap"
 )
 
+// HostURLItem describes a reachable LAN or Tailscale URL for connecting from other devices.
+type HostURLItem struct {
+	Label string `json:"label"`
+	URL   string `json:"url"`
+	Kind  string `json:"kind"` // "lan" or "tailscale"
+}
+
 // SystemStatusPayload describes runtime bootstrap and security state.
 type SystemStatusPayload struct {
-	Initialized     bool   `json:"initialized"`
-	HasPassword     bool   `json:"hasPassword"`
-	HasStaticToken  bool   `json:"hasStaticToken"`
-	Version         string `json:"version"`
-	VaultDir        string `json:"vaultDir"`
-	DefaultVaultDir string `json:"defaultVaultDir"`
-	Port            string `json:"port"`
-	CloseToTray     bool   `json:"closeToTray"`
-	AllowLAN        bool   `json:"allowLan"`
-	DesktopMode     bool   `json:"desktopMode"`
+	Initialized     bool          `json:"initialized"`
+	HasPassword     bool          `json:"hasPassword"`
+	HasStaticToken  bool          `json:"hasStaticToken"`
+	Version         string        `json:"version"`
+	VaultDir        string        `json:"vaultDir"`
+	DefaultVaultDir string        `json:"defaultVaultDir"`
+	Port            string        `json:"port"`
+	CloseToTray     bool          `json:"closeToTray"`
+	AllowLAN        bool          `json:"allowLan"`
+	DesktopMode     bool          `json:"desktopMode"`
+	HostURLs        []HostURLItem `json:"hostUrls,omitempty"`
+}
+
+func isTailscaleIP(ip net.IP) bool {
+	ip4 := ip.To4()
+	if ip4 == nil {
+		return false
+	}
+	// 100.64.0.0/10 (RFC 6598 CGNAT used by Tailscale)
+	return ip4[0] == 100 && ip4[1] >= 64 && ip4[1] <= 127
+}
+
+func isLikelyVirtualIface(name string) bool {
+	lower := strings.ToLower(name)
+	for _, kw := range []string{"vethernet", "wsl", "docker", "hyper-v", "vmware", "virtualbox", "vbox", "loopback", "bluetooth"} {
+		if strings.Contains(lower, kw) {
+			return true
+		}
+	}
+	return false
+}
+
+func detectHostURLs(port string) []HostURLItem {
+	if port == "" {
+		port = "8090"
+	}
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return nil
+	}
+	seen := make(map[string]bool)
+	var lanItems []HostURLItem
+	var tsItems []HostURLItem
+
+	for _, iface := range ifaces {
+		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		addrs, err := iface.Addrs()
+		if err != nil {
+			continue
+		}
+		virtual := isLikelyVirtualIface(iface.Name)
+		for _, addr := range addrs {
+			var ip net.IP
+			switch v := addr.(type) {
+			case *net.IPNet:
+				ip = v.IP
+			case *net.IPAddr:
+				ip = v.IP
+			}
+			ip4 := ip.To4()
+			if ip4 == nil || ip4.IsLoopback() || ip4.IsLinkLocalUnicast() {
+				continue
+			}
+			ipStr := ip4.String()
+			if seen[ipStr] {
+				continue
+			}
+			if isTailscaleIP(ip4) {
+				seen[ipStr] = true
+				tsItems = append(tsItems, HostURLItem{
+					Label: "Tailscale",
+					URL:   fmt.Sprintf("http://%s:%s", ipStr, port),
+					Kind:  "tailscale",
+				})
+			} else if ip4.IsPrivate() && !virtual {
+				seen[ipStr] = true
+				lanItems = append(lanItems, HostURLItem{
+					Label: "LAN",
+					URL:   fmt.Sprintf("http://%s:%s", ipStr, port),
+					Kind:  "lan",
+				})
+			}
+		}
+	}
+	return append(lanItems, tsItems...)
 }
 
 // AppRuntime owns the active Vault database, hot-swappable module router, and persisted AppConfig.
@@ -116,6 +202,7 @@ func (rt *AppRuntime) Status() SystemStatusPayload {
 		CloseToTray:     rt.appCfg.CloseToTray,
 		AllowLAN:        rt.appCfg.AllowLAN,
 		DesktopMode:     rt.cfg.DesktopMode,
+		HostURLs:        detectHostURLs(rt.appCfg.Port),
 	}
 }
 
@@ -263,6 +350,7 @@ func (rt *AppRuntime) handleSetup(c *gin.Context) {
 		CloseToTray:     rt.appCfg.CloseToTray,
 		AllowLAN:        rt.appCfg.AllowLAN,
 		DesktopMode:     rt.cfg.DesktopMode,
+		HostURLs:        detectHostURLs(rt.appCfg.Port),
 	}
 
 	c.JSON(http.StatusOK, gin.H{
@@ -340,8 +428,9 @@ func (rt *AppRuntime) handleLogin(c *gin.Context) {
 		return
 	}
 
-	// Allow authenticating with global password OR static bearer token.
-	validPassword := hash != "" && VerifyPassword(hash, body.Password)
+	// Allow authenticating with global password (tolerating mobile keyboard leading/trailing spaces) OR static bearer token.
+	trimmedPwd := strings.TrimSpace(body.Password)
+	validPassword := hash != "" && (VerifyPassword(hash, body.Password) || (trimmedPwd != body.Password && VerifyPassword(hash, trimmedPwd)))
 	validStatic := staticToken != "" && subtle.ConstantTimeCompare([]byte(body.Password), []byte(staticToken)) == 1
 	if !validPassword && !validStatic {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "incorrect password"})

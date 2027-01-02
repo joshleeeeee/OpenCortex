@@ -30,7 +30,18 @@ interface WailsAppBindings {
   PickAndImportXMind?: (parentFolder: string) => Promise<ImportedXMindDesktopResult | null>;
   DownloadAndInstallUpdate?: (url: string, filename: string) => Promise<void>;
   OpenExternalURL?: (url: string) => Promise<void>;
+  ReadClipboardText?: () => Promise<string>;
+  ExportVaultZip?: () => Promise<string>;
+  SaveExportedFile?: (
+    defaultName: string,
+    filterDisplay: string,
+    filterPattern: string,
+    base64Data: string
+  ) => Promise<string>;
+  RevealInFileExplorer?: (scope: 'notes' | 'mindmaps' | 'asset' | '', relPath: string) => Promise<void>;
   SetCloseToTray?: (enabled: boolean) => Promise<void>;
+  GetAutoStart?: () => Promise<boolean>;
+  SetAutoStart?: (enabled: boolean) => Promise<void>;
   NotifyLocked?: () => Promise<void>;
   WindowMinimise?: () => Promise<void>;
   WindowToggleMaximise?: () => Promise<boolean>;
@@ -102,10 +113,96 @@ export async function openExternalUrl(url: string): Promise<void> {
   window.open(url, '_blank', 'noopener,noreferrer');
 }
 
+export async function readDesktopClipboardText(): Promise<string | null> {
+  const app = getWailsApp();
+  if (!app?.ReadClipboardText) return null;
+  try {
+    const text = await app.ReadClipboardText();
+    return typeof text === 'string' ? text : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function exportVaultZipDesktop(): Promise<string | null> {
+  const app = getWailsApp();
+  if (!app?.ExportVaultZip) return null;
+  const savedPath = await app.ExportVaultZip();
+  return savedPath ?? '';
+}
+
+function blobToBase64(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = typeof reader.result === 'string' ? reader.result : '';
+      const comma = result.indexOf(',');
+      resolve(comma >= 0 ? result.slice(comma + 1) : result);
+    };
+    reader.onerror = () => reject(new Error('Failed to encode file for saving'));
+    reader.readAsDataURL(blob);
+  });
+}
+
+/**
+ * Saves a Blob using the native OS "Save As" dialog in desktop mode,
+ * or falls back to a standard browser download when running in a web browser.
+ */
+export async function saveBlobFile(
+  blob: Blob,
+  defaultName: string,
+  filterDisplay = '',
+  filterPattern = ''
+): Promise<string | null> {
+  const app = getWailsApp();
+  if (app?.SaveExportedFile) {
+    const base64 = await blobToBase64(blob);
+    const savedPath = await app.SaveExportedFile(defaultName, filterDisplay, filterPattern, base64);
+    return savedPath ?? '';
+  }
+
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = defaultName;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  return defaultName;
+}
+
+export async function revealInFileExplorer(
+  scope: 'notes' | 'mindmaps' | 'asset' | '',
+  relPath = ''
+): Promise<boolean> {
+  const app = getWailsApp();
+  if (!app?.RevealInFileExplorer) return false;
+  await app.RevealInFileExplorer(scope, relPath);
+  return true;
+}
+
 export async function syncCloseToTray(enabled: boolean): Promise<void> {
   const app = getWailsApp();
   if (app?.SetCloseToTray) {
     await app.SetCloseToTray(enabled);
+  }
+}
+
+export async function getAutoStartDesktop(): Promise<boolean> {
+  const app = getWailsApp();
+  if (!app?.GetAutoStart) return false;
+  try {
+    return await app.GetAutoStart();
+  } catch {
+    return false;
+  }
+}
+
+export async function setAutoStartDesktop(enabled: boolean): Promise<void> {
+  const app = getWailsApp();
+  if (app?.SetAutoStart) {
+    await app.SetAutoStart(enabled);
   }
 }
 

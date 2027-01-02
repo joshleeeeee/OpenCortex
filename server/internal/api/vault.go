@@ -30,6 +30,7 @@ func (a mapAssets) StoreBytes(name string, data []byte) (*maps.AssetRef, error) 
 }
 
 type vault struct {
+	dir    string
 	db     *sql.DB
 	router *gin.Engine
 	media  *local.Store
@@ -101,7 +102,7 @@ func (rt *AppRuntime) openVaultLocked(vaultDir string) error {
 	apiGroup := sub.Group("/api")
 
 	media, service := registerModules(apiGroup, cleanDir, db)
-	v := &vault{db: db, router: sub, media: media, maps: service}
+	v := &vault{dir: cleanDir, db: db, router: sub, media: media, maps: service}
 	v.refs.Store(1)
 	old := rt.active
 	rt.active = v

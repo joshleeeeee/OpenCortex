@@ -60,7 +60,9 @@ func DynamicAuthMiddleware(isAuthEnabled func() bool, validate func(token string
 		if strings.HasPrefix(authHeader, "Bearer ") {
 			provided = strings.TrimPrefix(authHeader, "Bearer ")
 		} else if method == http.MethodGet &&
-			(strings.HasPrefix(path, "/api/assets/") || path == "/api/mindmaps/export-xmind") {
+			(strings.HasPrefix(path, "/api/assets/") ||
+				path == "/api/mindmaps/export-xmind" ||
+				path == "/api/system/vault/export") {
 			// Allow ?token= specifically for media tags and browser downloads.
 			provided = c.Query("token")
 		}

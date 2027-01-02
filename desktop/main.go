@@ -26,13 +26,19 @@ func main() {
 	}
 
 	app := NewApp(srv)
+	winState := loadWindowState()
+	startState := options.Normal
+	if winState.Maximised {
+		startState = options.Maximised
+	}
 
 	err = wails.Run(&options.App{
 		Title:            "OpenCortex",
-		Width:            1280,
-		Height:           820,
+		Width:            winState.Width,
+		Height:           winState.Height,
 		MinWidth:         900,
 		MinHeight:        620,
+		WindowStartState: startState,
 		Frameless:        goruntime.GOOS == "windows",
 		BackgroundColour: &options.RGBA{R: 0, G: 0, B: 0, A: 1},
 		AssetServer: &assetserver.Options{

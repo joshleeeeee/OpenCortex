@@ -8,6 +8,13 @@
     />
     <title>OpenCortex</title>
     <link rel="icon" type="image/png" href="/appicon.png" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="/appicon.png" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="OpenCortex" />
+    <meta name="theme-color" content="#000000" />
     <script>
       (function () {
         try {
@@ -41,6 +48,8 @@
           root.style.colorScheme = isDark ? 'dark' : 'light';
           if (bgMap[presetId]) {
             root.style.backgroundColor = bgMap[presetId];
+            var metaTheme = document.querySelector('meta[name="theme-color"]');
+            if (metaTheme) metaTheme.setAttribute('content', bgMap[presetId]);
           }
           var rawZoom = parseFloat(localStorage.getItem('opencortex.uiZoom') || '1');
           if (isFinite(rawZoom) && rawZoom >= 0.8 && rawZoom <= 1.5 && rawZoom !== 1) {

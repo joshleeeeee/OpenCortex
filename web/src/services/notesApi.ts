@@ -128,6 +128,13 @@ export function uploadAsset(file: File): Promise<AssetUploadResponse> {
   });
 }
 
+export function importRemoteAsset(url: string): Promise<AssetUploadResponse> {
+  return apiFetch<AssetUploadResponse>('/api/assets/import-url', {
+    method: 'POST',
+    body: JSON.stringify({ url }),
+  });
+}
+
 export function reindexNotes(): Promise<ReindexResponse> {
   return apiFetch<ReindexResponse>('/api/notes/reindex', {
     method: 'POST',

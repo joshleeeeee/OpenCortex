@@ -6,6 +6,7 @@ import (
 	"io"
 	"io/fs"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -95,8 +96,22 @@ func Start(opts Options) (*Instance, error) {
 	}
 
 	go func() {
+		var ln net.Listener
+		var listenErr error
+		// Retry briefly in case a previous instance is still releasing the port during fast restart/upgrade.
+		for attempt := 0; attempt < 12; attempt++ {
+			ln, listenErr = net.Listen("tcp", ":"+listenPort)
+			if listenErr == nil {
+				break
+			}
+			time.Sleep(300 * time.Millisecond)
+		}
+		if listenErr != nil {
+			log.Printf("warning: background HTTP server failed to bind :%s: %v", listenPort, listenErr)
+			return
+		}
 		log.Printf("OpenCortex v%s listening on http://localhost:%s (initialized=%v)", config.Version, listenPort, status.Initialized)
-		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Printf("warning: background HTTP server stopped: %v", err)
 		}
 	}()
@@ -117,6 +132,25 @@ func (i *Instance) WebFS() (fs.FS, error) {
 // Port returns the HTTP listen port.
 func (i *Instance) Port() string {
 	return i.port
+}
+
+// VaultDir returns the absolute path to the currently active Vault directory.
+func (i *Instance) VaultDir() string {
+	return i.rt.Status().VaultDir
+}
+
+// ExportVaultZipToFile writes a full consistent ZIP backup of the active Vault to destPath.
+func (i *Instance) ExportVaultZipToFile(destPath string) error {
+	f, err := os.Create(destPath)
+	if err != nil {
+		return err
+	}
+	if err := i.rt.ExportVaultZipToWriter(f); err != nil {
+		_ = f.Close()
+		_ = os.Remove(destPath)
+		return err
+	}
+	return f.Close()
 }
 
 // CloseToTray reports whether closing the desktop window should minimize to tray.

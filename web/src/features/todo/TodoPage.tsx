@@ -81,9 +81,11 @@ export function TodoPage() {
     requestDeleteTodo,
     handleDuplicateTodo,
     handleCreateList,
-    handleDeleteList,
+    handleDeleteList: confirmAndDeleteList,
     createInList,
   } = useTodoWorkspace();
+  const [confirmDeleteListId, setConfirmDeleteListId] = useState<string | null>(null);
+  const handleDeleteList = (id: string) => setConfirmDeleteListId(id);
   const [ctxMenu, setCtxMenu] = useState<{
     x: number;
     y: number;
@@ -733,6 +735,41 @@ export function TodoPage() {
                   const target = confirmDeleteTarget;
                   setConfirmDeleteTarget(null);
                   void handleDeleteTodo(target.id);
+                }}
+                className="rounded-lg bg-red-500 px-3.5 py-1.5 text-xs font-medium text-white transition hover:bg-red-600"
+              >
+                {tw.deleteConfirm}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {confirmDeleteListId && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-[1px]"
+          onClick={() => setConfirmDeleteListId(null)}
+        >
+          <div
+            className="w-full max-w-sm rounded-2xl border border-oc-border bg-oc-bg p-5 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 className="text-sm font-semibold text-oc-text">{tw.deleteConfirm}</h3>
+            <p className="mt-2 text-xs leading-relaxed text-oc-muted">{tw.deleteListConfirm}</p>
+            <div className="mt-5 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmDeleteListId(null)}
+                className="rounded-lg border border-oc-border bg-oc-bg px-3.5 py-1.5 text-xs font-medium text-oc-text transition hover:bg-oc-elevated"
+              >
+                {tw.deleteCancel}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const id = confirmDeleteListId;
+                  setConfirmDeleteListId(null);
+                  void confirmAndDeleteList(id);
                 }}
                 className="rounded-lg bg-red-500 px-3.5 py-1.5 text-xs font-medium text-white transition hover:bg-red-600"
               >

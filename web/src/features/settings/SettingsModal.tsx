@@ -3,18 +3,26 @@ import {
   BookOpen,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   Code2,
+  Copy,
+  ExternalLink,
   Eye,
   EyeOff,
+  FileText,
   HardDrive,
   Info,
   Languages,
   Loader2,
+  MessageSquarePlus,
   Monitor,
   Moon,
+  Network,
   Palette,
   RefreshCw,
   Server,
+  ShieldCheck,
   SlidersHorizontal,
   Sun,
   Trash2,
@@ -22,7 +30,9 @@ import {
   WifiOff,
   X,
 } from 'lucide-react';
-import { checkHealth, verifyAuth } from '../../services/api';
+import { checkHealth, fetchSystemStatus, verifyAuth } from '../../services/api';
+import { AppLogo } from '../../components/AppLogo';
+import { isDesktopApp, openExternalUrl } from '../../services/desktop';
 import { type LanguageMode, useI18n } from '../../i18n';
 import {
   fetchStorageStats,
@@ -93,6 +103,11 @@ const SHORTCUT_META: {
     | 'bold'
     | 'inlineCode'
     | 'italic'
+    | 'highlight'
+    | 'strikethrough'
+    | 'link'
+    | 'plainPaste'
+    | 'toggleTask'
     | 'toggleMode'
     | 'toggleSidebar'
     | 'globalSearch'
@@ -105,6 +120,11 @@ const SHORTCUT_META: {
   { keys: 'Ctrl + B', descKey: 'bold' },
   { keys: 'Ctrl + E', descKey: 'inlineCode' },
   { keys: 'Ctrl + I', descKey: 'italic' },
+  { keys: 'Ctrl + Shift + H', descKey: 'highlight' },
+  { keys: 'Ctrl + Shift + X', descKey: 'strikethrough' },
+  { keys: 'Ctrl + Shift + K', descKey: 'link' },
+  { keys: 'Ctrl + Shift + V', descKey: 'plainPaste' },
+  { keys: 'Ctrl + Enter', descKey: 'toggleTask' },
   { keys: 'Ctrl + Shift + M', descKey: 'toggleMode' },
   { keys: 'Ctrl + \\', descKey: 'toggleSidebar' },
   { keys: 'Ctrl + K', descKey: 'globalSearch' },
@@ -276,18 +296,24 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
     serverUrl,
     authToken,
     connectionStatus,
+    systemStatus,
     setServerUrl,
     setAuthToken,
     setConnectionStatus,
+    setSystemStatus,
   } = useAppStore();
   const { language, messages, t, setLanguage } = useI18n();
   const st = messages.settings;
 
   const [tab, setTab] = useState<SettingsTab>('appearance');
+  const [showRemoteConfig, setShowRemoteConfig] = useState(
+    () => !isDesktopApp() || Boolean(serverUrl.trim())
+  );
   const [draftUrl, setDraftUrl] = useState(serverUrl);
   const [draftToken, setDraftToken] = useState(authToken);
   const [showToken, setShowToken] = useState(false);
   const [testing, setTesting] = useState(false);
+  const [copiedHostUrl, setCopiedHostUrl] = useState<string | null>(null);
   const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
   const [storageStats, setStorageStats] = useState<StorageStats | null>(null);
   const [loadingStats, setLoadingStats] = useState(false);
@@ -323,6 +349,21 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
     if (!open || tab !== 'storage') return;
     void loadStorageStats();
   }, [open, tab]);
+
+  useEffect(() => {
+    if (!open || tab !== 'connection') return;
+    let cancelled = false;
+    fetchSystemStatus()
+      .then((status) => {
+        if (!cancelled) setSystemStatus(status);
+      })
+      .catch(() => {
+        // ignore transient refresh failures
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, tab, setSystemStatus]);
 
   useEffect(() => {
     if (!open) return;
@@ -407,7 +448,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
             </button>
           </div>
 
-          <nav className="flex gap-1 overflow-x-auto px-3 pb-2.5 md:flex-col md:space-y-0.5 md:overflow-visible md:p-2.5">
+          <nav className="no-scrollbar flex gap-1 overflow-x-auto px-3 pb-2.5 md:flex-col md:space-y-0.5 md:overflow-visible md:p-2.5">
             {NAV_TAB_META.map(({ id, icon: Icon }) => {
               const active = tab === id;
               return (
@@ -568,8 +609,15 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
 
             {tab === 'editor' && (
               <div className="space-y-6">
-                {/* Default Editor Mode */}
-                <section className="rounded-xl border border-oc-border bg-oc-sidebar/40 p-4">
+                {/* Group 1: Markdown Notes Editor */}
+                <div className="space-y-4">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-oc-text">
+                    <FileText className="h-3.5 w-3.5 text-oc-accent" />
+                    <span>{st.editorNotesGroupTitle}</span>
+                  </div>
+
+                  {/* Default Editor Mode */}
+                  <section className="rounded-xl border border-oc-border bg-oc-sidebar/40 p-4">
                   <h4 className="text-xs font-semibold text-oc-text">{st.defaultModeTitle}</h4>
                   <p className="mt-0.5 text-[11px] text-oc-muted">{st.defaultModeHint}</p>
                   <div className="mt-3 grid grid-cols-3 gap-2.5 sm:max-w-md">
@@ -672,8 +720,19 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
                   </div>
                 </section>
 
-                <section className="rounded-xl border border-oc-border bg-oc-sidebar/50 p-4">
-                  <h4 className="text-xs font-semibold text-oc-text">{st.codeTabSizeTitle}</h4>
+                </div>
+
+                <div className="h-px bg-oc-border" />
+
+                {/* Group 2: Mind Map Code Nodes */}
+                <div className="space-y-4">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-oc-text">
+                    <Network className="h-3.5 w-3.5 text-oc-accent" />
+                    <span>{st.editorMindmapGroupTitle}</span>
+                  </div>
+
+                  <section className="rounded-xl border border-oc-border bg-oc-sidebar/50 p-4">
+                    <h4 className="text-xs font-semibold text-oc-text">{st.codeTabSizeTitle}</h4>
                   <p className="mt-0.5 text-[11px] text-oc-muted">{st.codeTabSizeHint}</p>
                   <div className="mt-3 grid grid-cols-3 gap-2 sm:max-w-md">
                     {([2, 4, 8] as const).map((sz) => {
@@ -689,7 +748,9 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
                               : 'border-oc-border bg-oc-bg text-oc-text hover:bg-oc-elevated/60'
                           }`}
                         >
-                          <div className="font-mono text-xs font-semibold">{sz} spaces</div>
+                          <div className="font-mono text-xs font-semibold">
+                            {t(st.codeTabSizeSpaces, { count: sz })}
+                          </div>
                         </button>
                       );
                     })}
@@ -749,107 +810,194 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
                     })}
                   </div>
                 </section>
+                </div>
               </div>
             )}
 
             {tab === 'connection' && (
               <div className="space-y-5">
-                <div className="flex items-center justify-between rounded-xl border border-oc-border bg-oc-sidebar/50 px-4 py-3">
-                  <div className="flex items-center gap-2.5">
-                    {connectionStatus === 'offline' ? (
-                      <WifiOff className="h-4 w-4 text-amber-500" />
-                    ) : (
-                      <Wifi className="h-4 w-4 text-emerald-500" />
-                    )}
-                    <div>
-                      <div className="text-xs font-semibold text-oc-text">
-                        {connectionStatus === 'connected'
-                          ? st.connConnected
-                          : connectionStatus === 'offline'
-                            ? st.connOffline
-                            : st.connChecking}
-                      </div>
-                      <div className="text-[11px] text-oc-muted">
-                        {serverUrl || st.connRelativeHint}
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="space-y-4">
+                {/* How to connect from other devices */}
+                <section className="space-y-3 rounded-xl border border-oc-border bg-oc-sidebar/40 p-4">
                   <div>
-                    <label className="mb-1.5 block text-xs font-medium text-oc-text">
-                      {st.serverUrlLabel}
-                    </label>
-                    <input
-                      type="text"
-                      value={draftUrl}
-                      onChange={(e) => setDraftUrl(e.target.value)}
-                      placeholder={st.serverUrlPlaceholder}
-                      className="w-full rounded-xl border border-oc-border bg-oc-bg px-3.5 py-2.5 text-sm text-oc-text outline-none placeholder:text-oc-muted/70 focus:border-oc-accent focus:ring-2 focus:ring-oc-accent/20"
-                    />
+                    <h4 className="flex items-center gap-1.5 text-xs font-semibold text-oc-text">
+                      <Wifi className="h-3.5 w-3.5 text-oc-accent" />
+                      <span>{st.connHostSectionTitle}</span>
+                    </h4>
+                    <p className="mt-0.5 text-[11px] leading-relaxed text-oc-muted">
+                      {st.connHostSectionDesc}
+                    </p>
                   </div>
 
-                  <div>
-                    <label className="mb-1.5 block text-xs font-medium text-oc-text">
-                      {st.tokenLabel}
-                    </label>
-                    <div className="relative flex items-center">
-                      <input
-                        type={showToken ? 'text' : 'password'}
-                        value={draftToken}
-                        onChange={(e) => setDraftToken(e.target.value)}
-                        placeholder={st.tokenPlaceholder}
-                        className="w-full rounded-xl border border-oc-border bg-oc-bg py-2.5 pl-3.5 pr-10 text-sm text-oc-text outline-none placeholder:text-oc-muted/70 focus:border-oc-accent focus:ring-2 focus:ring-oc-accent/20"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setShowToken((v) => !v)}
-                        className="absolute right-2.5 rounded-md p-1 text-oc-muted hover:bg-oc-elevated hover:text-oc-text"
-                        aria-label={showToken ? st.hideToken : st.showToken}
-                      >
-                        {showToken ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                      </button>
-                    </div>
-                  </div>
-
-                  {testResult && (
-                    <div
-                      className={`flex items-center gap-2 rounded-xl px-3.5 py-2.5 text-xs ${
-                        testResult.ok
-                          ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-300'
-                          : 'bg-rose-500/15 text-rose-600 dark:text-rose-300'
-                      }`}
-                    >
-                      {testResult.ok && <CheckCircle2 className="h-4 w-4 shrink-0" />}
-                      <span>{testResult.message}</span>
+                  {systemStatus?.hostUrls && systemStatus.hostUrls.length > 0 && (
+                    <div className="space-y-1.5">
+                      {systemStatus.hostUrls.map((item) => {
+                        const copied = copiedHostUrl === item.url;
+                        return (
+                          <div
+                            key={item.url}
+                            className="flex items-center justify-between gap-2 rounded-lg border border-oc-border/70 bg-oc-bg px-3 py-2 text-xs"
+                          >
+                            <div className="flex min-w-0 items-center gap-2">
+                              <span
+                                className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                                  item.kind === 'tailscale'
+                                    ? 'bg-purple-500/15 text-purple-600 dark:text-purple-300'
+                                    : 'bg-oc-accent/15 text-oc-accent'
+                                }`}
+                              >
+                                {item.kind === 'tailscale'
+                                  ? st.connHostTailscaleBadge
+                                  : st.connHostLanBadge}
+                              </span>
+                              <span className="truncate font-mono text-[11px] text-oc-text">
+                                {item.url}
+                              </span>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                void navigator.clipboard?.writeText(item.url).catch(() => undefined);
+                                setCopiedHostUrl(item.url);
+                                window.setTimeout(() => setCopiedHostUrl(null), 1500);
+                              }}
+                              className="flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-[11px] text-oc-muted transition hover:bg-oc-elevated hover:text-oc-text"
+                              title={copied ? st.connHostCopied : st.connHostCopy}
+                              aria-label={copied ? st.connHostCopied : st.connHostCopy}
+                            >
+                              {copied ? (
+                                <>
+                                  <Check className="h-3.5 w-3.5 text-emerald-500" />
+                                  <span className="hidden text-emerald-600 dark:text-emerald-400 sm:inline">
+                                    {st.connHostCopied}
+                                  </span>
+                                </>
+                              ) : (
+                                <>
+                                  <Copy className="h-3.5 w-3.5" />
+                                  <span className="hidden sm:inline">{st.connHostCopy}</span>
+                                </>
+                              )}
+                            </button>
+                          </div>
+                        );
+                      })}
                     </div>
                   )}
 
-                  <div className="flex items-center justify-end gap-2 pt-1">
-                    <button
-                      type="button"
-                      disabled={testing}
-                      onClick={() => void handleSaveConnection(true)}
-                      className="rounded-xl border border-oc-border px-4 py-2 text-xs font-medium text-oc-text transition hover:bg-oc-elevated disabled:opacity-50"
-                    >
-                      {st.testConnection}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={testing}
-                      onClick={() => void handleSaveConnection(false)}
-                      className="flex items-center gap-1.5 rounded-xl bg-oc-accent px-4 py-2 text-xs font-medium text-white transition hover:bg-oc-accent-hover disabled:opacity-50"
-                    >
-                      {testing && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                      {st.saveAndApply}
-                    </button>
-                  </div>
-                </div>
-
-                <div className="h-px bg-oc-border" />
+                  <ul className="space-y-1 text-[11px] leading-relaxed text-oc-muted">
+                    <li>• {st.connHostTip1}</li>
+                    <li>• {st.connHostTip2}</li>
+                    <li>• {t(st.connHostTip3, { port: systemStatus?.port || '8090' })}</li>
+                  </ul>
+                </section>
 
                 <SecuritySettingsCard />
+
+                <div className="rounded-xl border border-oc-border bg-oc-sidebar/40">
+                  <button
+                    type="button"
+                    onClick={() => setShowRemoteConfig((v) => !v)}
+                    className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition hover:bg-oc-elevated/40"
+                  >
+                    <div className="flex items-center gap-2.5">
+                      {connectionStatus === 'offline' ? (
+                        <WifiOff className="h-4 w-4 text-amber-500" />
+                      ) : (
+                        <Wifi className="h-4 w-4 text-emerald-500" />
+                      )}
+                      <div>
+                        <div className="text-xs font-semibold text-oc-text">
+                          {st.connAdvancedTitle}
+                        </div>
+                        <div className="text-[11px] text-oc-muted">
+                          {serverUrl || st.connAdvancedHint}
+                        </div>
+                      </div>
+                    </div>
+                    {showRemoteConfig ? (
+                      <ChevronDown className="h-4 w-4 shrink-0 text-oc-muted" />
+                    ) : (
+                      <ChevronRight className="h-4 w-4 shrink-0 text-oc-muted" />
+                    )}
+                  </button>
+
+                  {showRemoteConfig && (
+                    <div className="space-y-4 border-t border-oc-border px-4 py-4">
+                      <div>
+                        <label className="mb-1.5 block text-xs font-medium text-oc-text">
+                          {st.serverUrlLabel}
+                        </label>
+                        <input
+                          type="text"
+                          value={draftUrl}
+                          onChange={(e) => setDraftUrl(e.target.value)}
+                          placeholder={st.serverUrlPlaceholder}
+                          className="w-full rounded-xl border border-oc-border bg-oc-bg px-3.5 py-2.5 text-sm text-oc-text outline-none placeholder:text-oc-muted/70 focus:border-oc-accent focus:ring-2 focus:ring-oc-accent/20"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="mb-1.5 block text-xs font-medium text-oc-text">
+                          {st.tokenLabel}
+                        </label>
+                        <div className="relative flex items-center">
+                          <input
+                            type={showToken ? 'text' : 'password'}
+                            value={draftToken}
+                            onChange={(e) => setDraftToken(e.target.value)}
+                            placeholder={st.tokenPlaceholder}
+                            className="w-full rounded-xl border border-oc-border bg-oc-bg py-2.5 pl-3.5 pr-10 text-sm text-oc-text outline-none placeholder:text-oc-muted/70 focus:border-oc-accent focus:ring-2 focus:ring-oc-accent/20"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setShowToken((v) => !v)}
+                            className="absolute right-2.5 rounded-md p-1 text-oc-muted hover:bg-oc-elevated hover:text-oc-text"
+                            aria-label={showToken ? st.hideToken : st.showToken}
+                          >
+                            {showToken ? (
+                              <EyeOff className="h-4 w-4" />
+                            ) : (
+                              <Eye className="h-4 w-4" />
+                            )}
+                          </button>
+                        </div>
+                      </div>
+
+                      {testResult && (
+                        <div
+                          className={`flex items-center gap-2 rounded-xl px-3.5 py-2.5 text-xs ${
+                            testResult.ok
+                              ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-300'
+                              : 'bg-rose-500/15 text-rose-600 dark:text-rose-300'
+                          }`}
+                        >
+                          {testResult.ok && <CheckCircle2 className="h-4 w-4 shrink-0" />}
+                          <span>{testResult.message}</span>
+                        </div>
+                      )}
+
+                      <div className="flex items-center justify-end gap-2 pt-1">
+                        <button
+                          type="button"
+                          disabled={testing}
+                          onClick={() => void handleSaveConnection(true)}
+                          className="rounded-xl border border-oc-border px-4 py-2 text-xs font-medium text-oc-text transition hover:bg-oc-elevated disabled:opacity-50"
+                        >
+                          {st.testConnection}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={testing}
+                          onClick={() => void handleSaveConnection(false)}
+                          className="flex items-center gap-1.5 rounded-xl bg-oc-accent px-4 py-2 text-xs font-medium text-white transition hover:bg-oc-accent-hover disabled:opacity-50"
+                        >
+                          {testing && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                          {st.saveAndApply}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
               </div>
             )}
 
@@ -1009,12 +1157,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
             {tab === 'about' && (
               <div className="space-y-5">
                 <div className="flex items-center gap-4 rounded-xl border border-oc-border bg-oc-sidebar/50 p-4">
-                  <img
-                    src="/appicon.png"
-                    alt="OpenCortex"
-                    className="h-12 w-12 shrink-0 rounded-2xl object-contain shadow-sm"
-                    draggable={false}
-                  />
+                  <AppLogo className="h-12 w-12 shrink-0 rounded-2xl" />
                   <div>
                     <h4 className="text-sm font-semibold text-oc-text">OpenCortex</h4>
                     <p className="mt-0.5 text-xs text-oc-muted">{st.aboutTagline}</p>
@@ -1025,23 +1168,42 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
 
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                   <div className="rounded-xl border border-oc-border bg-oc-bg p-3.5">
-                    <div className="text-[11px] text-oc-muted">{st.aboutBackendLabel}</div>
-                    <div className="mt-1 text-xs font-semibold text-oc-text">
-                      {st.aboutBackendValue}
+                    <div className="flex items-center gap-1.5 text-[11px] text-oc-muted">
+                      <ShieldCheck className="h-3.5 w-3.5 text-emerald-500" />
+                      <span>{st.aboutPrivacyLabel}</span>
+                    </div>
+                    <div className="mt-1.5 text-xs font-semibold text-oc-text">
+                      {st.aboutPrivacyValue}
                     </div>
                   </div>
-                  <div className="rounded-xl border border-oc-border bg-oc-bg p-3.5">
-                    <div className="text-[11px] text-oc-muted">{st.aboutFrontendLabel}</div>
-                    <div className="mt-1 text-xs font-semibold text-oc-text">
-                      {st.aboutFrontendValue}
+                  <button
+                    type="button"
+                    onClick={() => void openExternalUrl('https://github.com/joshleeeeee/OpenCortex')}
+                    className="rounded-xl border border-oc-border bg-oc-bg p-3.5 text-left transition hover:border-oc-accent/50 hover:bg-oc-elevated/40"
+                  >
+                    <div className="flex items-center justify-between text-[11px] text-oc-muted">
+                      <span>{st.aboutHomepageLabel}</span>
+                      <ExternalLink className="h-3 w-3" />
                     </div>
-                  </div>
-                  <div className="rounded-xl border border-oc-border bg-oc-bg p-3.5">
-                    <div className="text-[11px] text-oc-muted">{st.aboutStorageLabel}</div>
-                    <div className="mt-1 text-xs font-semibold text-oc-text">
-                      {st.aboutStorageValue}
+                    <div className="mt-1.5 text-xs font-semibold text-oc-accent">
+                      {st.aboutHomepageValue}
                     </div>
-                  </div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void openExternalUrl('https://github.com/joshleeeeee/OpenCortex/issues')
+                    }
+                    className="rounded-xl border border-oc-border bg-oc-bg p-3.5 text-left transition hover:border-oc-accent/50 hover:bg-oc-elevated/40"
+                  >
+                    <div className="flex items-center justify-between text-[11px] text-oc-muted">
+                      <span>{st.aboutFeedbackLabel}</span>
+                      <MessageSquarePlus className="h-3 w-3" />
+                    </div>
+                    <div className="mt-1.5 text-xs font-semibold text-oc-text">
+                      {st.aboutFeedbackValue}
+                    </div>
+                  </button>
                 </div>
 
                 <section>
