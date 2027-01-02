@@ -1116,6 +1116,7 @@ class ImageWidget extends WidgetType {
         e.stopPropagation();
 
         const z = getEffectiveUiZoom();
+        const centered = wrapper.closest('[data-center-images="true"] .oc-cm-image-line');
         const startX = e.clientX;
         const startWidth = img.getBoundingClientRect().width / z;
         const maxWidth = Math.max(240, (view.contentDOM.getBoundingClientRect().width / z) - 56);
@@ -1126,7 +1127,7 @@ class ImageWidget extends WidgetType {
 
         const onMove = (me: MouseEvent) => {
           const dx = (me.clientX - startX) / z;
-          latestWidth = Math.round(Math.min(maxWidth, Math.max(120, startWidth + dx)));
+          latestWidth = Math.round(Math.min(maxWidth, Math.max(120, startWidth + dx * (centered ? 2 : 1))));
           img.style.width = `${latestWidth}px`;
           img.style.maxHeight = 'none';
           widthBadge.textContent = `${latestWidth}px`;
@@ -1821,6 +1822,14 @@ function buildLivePreviewDecorations(
             deco: Decoration.replace({ widget: new VideoWidget(url, start, options.lang) }),
           });
         } else {
+          if (text.trim().length === m.length) {
+            items.push({
+              from: line.from,
+              to: line.from,
+              deco: Decoration.line({ class: 'oc-cm-image-line' }),
+              isLine: true,
+            });
+          }
           items.push({
             from: start,
             to: end,

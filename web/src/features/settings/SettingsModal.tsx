@@ -287,6 +287,8 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
     setEditorMode,
     setEditorFontSize,
     setEditorWidth,
+    centerNoteImages,
+    setCenterNoteImages,
     mindmapCodeTheme,
     mindmapCodeTabSize,
     mindmapCodeLineNumbers,
@@ -689,6 +691,29 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
                   >
                     {st.fontPreview}
                   </div>
+                </section>
+
+                <section className="flex items-center justify-between gap-4 rounded-xl border border-oc-border bg-oc-sidebar/40 p-4">
+                  <div>
+                    <h4 className="text-xs font-semibold text-oc-text">{st.centerImagesTitle}</h4>
+                    <p className="mt-0.5 text-[11px] text-oc-muted">{st.centerImagesHint}</p>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-label={st.centerImagesTitle}
+                    aria-checked={centerNoteImages}
+                    onClick={() => setCenterNoteImages(!centerNoteImages)}
+                    className={`relative h-5 w-9 shrink-0 rounded-full transition ${
+                      centerNoteImages ? 'bg-oc-accent' : 'bg-oc-border'
+                    }`}
+                  >
+                    <span
+                      className={`block h-3.5 w-3.5 rounded-full bg-white shadow transition-transform ${
+                        centerNoteImages ? 'translate-x-[18px]' : 'translate-x-1'
+                      }`}
+                    />
+                  </button>
                 </section>
 
                 {/* Content Width */}

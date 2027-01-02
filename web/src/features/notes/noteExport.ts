@@ -1,4 +1,5 @@
 import katex from 'katex';
+import { useAppStore } from '../../stores/useAppStore';
 import { type ResolvedLanguage } from '../../i18n';
 import { resolveAssetUrl } from '../../services/api';
 import { saveBlobFile } from '../../services/desktop';
@@ -406,6 +407,7 @@ async function renderMarkdownBodyHtml(
 }
 
 function buildExportStyles(preset: ThemePreset, forPrint: boolean): string {
+  const { centerNoteImages } = useAppStore.getState();
   const bg = forPrint ? '#ffffff' : preset.colors.bg;
   const text = forPrint ? '#0f172a' : preset.colors.text;
   const muted = forPrint ? '#475569' : preset.colors.muted;
@@ -562,8 +564,8 @@ function buildExportStyles(preset: ThemePreset, forPrint: boolean): string {
     .oc-exp-task { list-style: none; display: flex; align-items: baseline; gap: 6px; margin-left: -18px; }
     .oc-exp-task.is-done { color: ${muted}; text-decoration: line-through; }
     .oc-exp-check { color: ${accent}; font-size: 14px; }
-    .oc-exp-figure { margin: 14px 0; text-align: left; break-inside: avoid; }
-    .oc-exp-figure img { max-width: 100%; height: auto; border-radius: 8px; border: 1px solid ${border}; display: block; }
+    .oc-exp-figure { margin: 14px 0; text-align: ${centerNoteImages ? 'center' : 'left'}; break-inside: avoid; }
+    .oc-exp-figure img { margin-inline: ${centerNoteImages ? 'auto' : '0'}; max-width: 100%; height: auto; border-radius: 8px; border: 1px solid ${border}; display: block; }
     .oc-exp-figure figcaption { margin-top: 4px; font-size: 12px; color: ${muted}; }
     .oc-exp-mermaid {
       margin: 14px 0;

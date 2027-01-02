@@ -446,6 +446,8 @@ export const zh = {
       17: '大号',
     },
     fontPreview: '预览效果：OpenCortex 让本地 Markdown 笔记与思维导图保持清爽流畅。',
+    centerImagesTitle: '图片和图名居中',
+    centerImagesHint: '在实时预览、纯预览和导出时居中显示独占一行的图片和下方图名。关闭后左对齐。',
     widthTitle: '正文排版宽度',
     widthOptions: {
       standard: { label: '标准', hint: '820px' },

@@ -441,6 +441,8 @@ export const en: Messages = {
       17: 'Large',
     },
     fontPreview: 'Preview: OpenCortex keeps local Markdown notes crisp and responsive.',
+    centerImagesTitle: 'Center images and captions',
+    centerImagesHint: 'Center standalone images and their captions in live preview, reading view and exports. Turn off for left alignment.',
     widthTitle: 'Content Width',
     widthOptions: {
       standard: { label: 'Standard', hint: '820px' },

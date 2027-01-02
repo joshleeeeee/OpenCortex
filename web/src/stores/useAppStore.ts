@@ -30,6 +30,7 @@ const STORAGE_THEME = 'opencortex.theme';
 const STORAGE_LIGHT_PRESET = 'opencortex.lightPreset';
 const STORAGE_DARK_PRESET = 'opencortex.darkPreset';
 const STORAGE_EDITOR_MODE = 'opencortex.editorMode';
+const STORAGE_CENTER_NOTE_IMAGES = 'opencortex.centerNoteImages';
 const STORAGE_EDITOR_FONT_SIZE = 'opencortex.editorFontSize';
 const STORAGE_EDITOR_WIDTH = 'opencortex.editorWidth';
 const STORAGE_SIDEBAR_COLLAPSED = 'opencortex.notesSidebarCollapsed';
@@ -245,6 +246,8 @@ interface AppState {
   resolvedTheme: ResolvedTheme;
   activePresetId: ThemePresetId;
   editorMode: EditorMode;
+  centerNoteImages: boolean;
+  setCenterNoteImages: (enabled: boolean) => void;
   editorFontSize: EditorFontSize;
   editorWidth: EditorWidth;
   notesSidebarCollapsed: boolean;
@@ -358,6 +361,11 @@ export const useAppStore = create<AppState>((set, get) => ({
   resolvedTheme: initialResolved,
   activePresetId: initialActivePresetId,
   editorMode: readEditorMode(),
+  centerNoteImages: readStorage(STORAGE_CENTER_NOTE_IMAGES) !== 'false',
+  setCenterNoteImages: (enabled) => {
+    writeStorage(STORAGE_CENTER_NOTE_IMAGES, String(enabled));
+    set({ centerNoteImages: enabled });
+  },
   editorFontSize: readEditorFontSize(),
   editorWidth: readEditorWidth(),
   notesSidebarCollapsed: readSidebarCollapsed(),

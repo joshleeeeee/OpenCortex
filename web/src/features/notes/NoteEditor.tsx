@@ -569,6 +569,7 @@ export function NoteEditor({
 }: NoteEditorProps) {
   const activePresetId = useAppStore((s) => s.activePresetId);
   const editorMode = useAppStore((s) => s.editorMode);
+  const centerNoteImages = useAppStore((s) => s.centerNoteImages);
   const editorFontSize = useAppStore((s) => s.editorFontSize);
   const editorWidth = useAppStore((s) => s.editorWidth);
   const setEditorMode = useAppStore((s) => s.setEditorMode);
@@ -2931,6 +2932,7 @@ export function NoteEditor({
           )}
           <div
             ref={hostRef}
+            data-center-images={centerNoteImages}
             onContextMenu={handleEditorContextMenu}
             className="min-h-0 min-w-0 flex-1 overflow-hidden"
           />
