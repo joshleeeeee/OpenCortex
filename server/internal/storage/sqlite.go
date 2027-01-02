@@ -28,21 +28,16 @@ func InitVaultDirs(vaultDir string) error {
 
 // OpenSQLite opens (or creates) vault.db with WAL mode and runs initial schema DDL.
 func OpenSQLite(dbPath string) (*sql.DB, error) {
-	db, err := sql.Open("sqlite", dbPath)
+	// Both settings are connection-local. Apply them to every connection the
+	// pool opens, including new writers created during concurrent requests.
+	db, err := sql.Open("sqlite", dbPath+"?_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)")
 	if err != nil {
 		return nil, fmt.Errorf("open sqlite: %w", err)
 	}
 
-	pragmas := []string{
-		"PRAGMA journal_mode=WAL;",
-		"PRAGMA foreign_keys=ON;",
-		"PRAGMA busy_timeout=5000;",
-	}
-	for _, p := range pragmas {
-		if _, err := db.Exec(p); err != nil {
-			_ = db.Close()
-			return nil, fmt.Errorf("exec %s: %w", p, err)
-		}
+	if _, err := db.Exec("PRAGMA journal_mode=WAL;"); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("enable sqlite WAL: %w", err)
 	}
 
 	if err := migrate(db); err != nil {

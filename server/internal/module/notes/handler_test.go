@@ -12,6 +12,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/opencortex-dev/opencortex/server/internal/module/notes"
+	notecore "github.com/opencortex-dev/opencortex/server/internal/module/notes/application"
 	"github.com/opencortex-dev/opencortex/server/internal/storage"
 )
 
@@ -34,7 +35,7 @@ func setupTestNotesRouter(t *testing.T) (*gin.Engine, string) {
 	t.Cleanup(func() { _ = db.Close() })
 
 	r := gin.New()
-	h := notes.NewHandler(vaultDir, db)
+	h := notes.NewHandler(notecore.New(vaultDir, storage.Files{}, notes.NewIndex(db)))
 	if err := h.SyncIndex(); err != nil {
 		t.Fatalf("SyncIndex: %v", err)
 	}

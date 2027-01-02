@@ -1,39 +1,5 @@
 import { apiFetch } from './api';
-import type { TodoItem, TodoList, TodoSubtask } from '../features/todo/types';
-
-export interface CreateTodoPayload {
-  listId?: string | null;
-  title: string;
-  notes?: string;
-  priority?: number;
-  status?: number;
-  dueAt?: number | null;
-  startAt?: number | null;
-  endAt?: number | null;
-  rrule?: string | null;
-  remindAt?: number | null;
-  subtasks?: TodoSubtask[];
-}
-
-export interface UpdateTodoPayload {
-  listId?: string | null;
-  clearList?: boolean;
-  title?: string;
-  notes?: string;
-  priority?: number;
-  status?: number;
-  dueAt?: number | null;
-  clearDueAt?: boolean;
-  startAt?: number | null;
-  clearStartAt?: boolean;
-  endAt?: number | null;
-  clearEndAt?: boolean;
-  rrule?: string | null;
-  clearRRule?: boolean;
-  remindAt?: number | null;
-  clearRemind?: boolean;
-  subtasks?: TodoSubtask[];
-}
+import type { TodoItem, TodoList, CreateTodoPayload, UpdateTodoPayload } from '../features/todo/types';
 
 export function fetchTodoLists(): Promise<{ lists: TodoList[] }> {
   return apiFetch<{ lists: TodoList[] }>('/api/todos/lists');

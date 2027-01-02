@@ -36,6 +36,23 @@ flowchart TB
 
 ---
 
+### 1.1 业务模块和依赖方向
+
+服务端采用模块化单体。Todo、Notes 和 Mindmap 的模型与用例在各自的 `application` 包中。HTTP Handler 解析请求、调用用例并映射响应。应用层定义自己需要的接口，外层适配器负责实现。
+
+| 用例 | 应用层依赖 | 实现和约束 |
+| --- | --- | --- |
+| 任务管理与同步 | `todo/application.Repository` | `todo/sqlite` 将清单软删除与任务迁移放在同一事务中。同步按更新时间合并，过期更新不能覆盖子任务。 |
+| Markdown 笔记 | `document.Files` 和 `notes/application.Index` | `storage.Files` 保存原文，`notes.NewIndex` 提供 SQLite FTS5 索引。文件和索引分开写入，索引失败后可重新索引。 |
+| 导图编辑与 XMind 导入导出 | `document.Files` 和 `mindmap/application.AssetStore` | `api.mapAssets` 将资源元数据映射为导图所需的引用。桌面端和 HTTP 入口共用导入用例。 |
+| 媒体资源 | `assets/local.Store` | 本地存储实现负责去重、缩略图、统计与回收。HTTP 入口负责 multipart 和 Range 响应。 |
+
+`server/internal/api/vault.go` 负责组装模块。每个已打开的 Vault 拥有独立的数据库连接池、路由和服务。切换时新请求使用新 Vault，已开始的请求和桌面操作保留原 Vault，最后一个引用释放后关闭旧连接池。
+
+Web 的 Todo 页面负责渲染、菜单和键盘交互。`useTodoWorkspace` 负责加载数据、筛选、任务编辑和清单操作，网络请求由 `services/todoApi.ts` 发送。
+
+在 `server` 下运行 `go test ./...` 可执行应用层依赖检查、内存用例测试和集成测试。新增用例时，先在应用层定义输入、结果和存储需求，再在外层接入具体实现。
+
 ## 2. 技术选型
 
 | 层级 | 选型方案 | 说明 |

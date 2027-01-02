@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Repeat } from 'lucide-react';
 import { useI18n } from '../../i18n';
-import type { UpdateTodoPayload } from '../../services/todoApi';
+import type { UpdateTodoPayload } from './types';
 import {
   type CalendarOccurrence,
   expandOccurrencesForDays,

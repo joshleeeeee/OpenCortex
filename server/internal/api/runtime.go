@@ -2,9 +2,7 @@ package api
 
 import (
 	"crypto/subtle"
-	"database/sql"
 	"errors"
-	"fmt"
 	"log"
 	"net/http"
 	"path/filepath"
@@ -15,9 +13,6 @@ import (
 	"github.com/opencortex-dev/opencortex/server/internal/config"
 	"github.com/opencortex-dev/opencortex/server/internal/module/assets"
 	"github.com/opencortex-dev/opencortex/server/internal/module/mindmap"
-	"github.com/opencortex-dev/opencortex/server/internal/module/notes"
-	"github.com/opencortex-dev/opencortex/server/internal/module/todo"
-	"github.com/opencortex-dev/opencortex/server/internal/storage"
 )
 
 // SystemStatusPayload describes runtime bootstrap and security state.
@@ -36,14 +31,11 @@ type SystemStatusPayload struct {
 
 // AppRuntime owns the active Vault database, hot-swappable module router, and persisted AppConfig.
 type AppRuntime struct {
-	mu            sync.RWMutex
-	cfg           config.Config
-	appCfg        config.AppConfig
-	db             *sql.DB
-	moduleEngine   *gin.Engine
-	assetsHandler  *assets.Handler
-	mindmapHandler *mindmap.Handler
-	updater        *updateChecker
+	mu      sync.RWMutex
+	cfg     config.Config
+	appCfg  config.AppConfig
+	active  *vault
+	updater *updateChecker
 }
 
 // NewAppRuntime initializes runtime state from persisted config.json (or explicit CLI flags).
@@ -89,72 +81,6 @@ func NewAppRuntime(cfg config.Config) (*AppRuntime, error) {
 	return rt, nil
 }
 
-func (rt *AppRuntime) openVaultLocked(vaultDir string) error {
-	cleanDir, err := filepath.Abs(strings.TrimSpace(vaultDir))
-	if err != nil {
-		return fmt.Errorf("invalid vault path: %w", err)
-	}
-
-	if err := storage.InitVaultDirs(cleanDir); err != nil {
-		return err
-	}
-	if err := notes.EnsureWelcomeNote(cleanDir); err != nil {
-		log.Printf("warning: failed to ensure welcome note: %v", err)
-	}
-	if err := mindmap.EnsureWelcomeMindMap(cleanDir); err != nil {
-		log.Printf("warning: failed to ensure welcome mindmap: %v", err)
-	}
-
-	dbPath := filepath.Join(cleanDir, "data", "vault.db")
-	db, err := storage.OpenSQLite(dbPath)
-	if err != nil {
-		return err
-	}
-
-	// Build an isolated Gin sub-engine for all vault-bound modules so swapping vaults is atomic.
-	sub := gin.New()
-	apiGroup := sub.Group("/api")
-
-	notesHandler := notes.NewHandler(cleanDir, db)
-	if err := notesHandler.SyncIndex(); err != nil {
-		log.Printf("warning: failed to sync notes index: %v", err)
-	}
-	notesHandler.Register(apiGroup.Group("/notes"))
-
-	assetsHandler := assets.NewHandler(cleanDir, db)
-	mmHandler := mindmap.NewHandler(cleanDir, assetsHandler)
-	mmHandler.Register(apiGroup.Group("/mindmaps"))
-	todo.NewHandler(db).Register(apiGroup.Group("/todos"))
-	assetsHandler.Register(apiGroup.Group("/assets"))
-
-	oldDB := rt.db
-	rt.db = db
-	rt.moduleEngine = sub
-	rt.assetsHandler = assetsHandler
-	rt.mindmapHandler = mmHandler
-	rt.appCfg.VaultDir = cleanDir
-	rt.appCfg.Initialized = true
-
-	if oldDB != nil {
-		if err := oldDB.Close(); err != nil {
-			log.Printf("warning: error closing previous db: %v", err)
-		}
-	}
-	return nil
-}
-
-// Close releases the active SQLite database connection.
-func (rt *AppRuntime) Close() error {
-	rt.mu.Lock()
-	defer rt.mu.Unlock()
-	if rt.db != nil {
-		err := rt.db.Close()
-		rt.db = nil
-		return err
-	}
-	return nil
-}
-
 // IsAuthEnabled reports whether password or static token auth is currently active.
 func (rt *AppRuntime) IsAuthEnabled() bool {
 	rt.mu.RLock()
@@ -195,14 +121,12 @@ func (rt *AppRuntime) Status() SystemStatusPayload {
 
 // StoreMediaBytes saves raw media bytes losslessly into the currently active Vault asset store.
 func (rt *AppRuntime) StoreMediaBytes(origName string, data []byte) (*assets.AssetResponse, error) {
-	rt.mu.RLock()
-	h := rt.assetsHandler
-	init := rt.appCfg.Initialized
-	rt.mu.RUnlock()
-	if !init || h == nil {
+	v := rt.acquireVault()
+	if v == nil {
 		return nil, errors.New("vault not initialized")
 	}
-	return h.StoreBytes(origName, data)
+	defer v.release()
+	return v.media.StoreBytes(origName, data)
 }
 
 // ImportXMindBytes parses raw .xmind bytes and stores the resulting mind map into the active Vault.
@@ -212,15 +136,12 @@ func (rt *AppRuntime) ImportXMindBytes(filename string, data []byte, parentFolde
 
 // ImportXMindBytesWithProgress parses raw .xmind bytes while reporting progress updates.
 func (rt *AppRuntime) ImportXMindBytesWithProgress(filename string, data []byte, parentFolder string, onProgress mindmap.ImportProgressFunc) (*mindmap.ImportXMindResult, error) {
-	rt.mu.RLock()
-	h := rt.mindmapHandler
-	init := rt.appCfg.Initialized
-	rt.mu.RUnlock()
-	if !init || h == nil {
+	v := rt.acquireVault()
+	if v == nil {
 		return nil, errors.New("vault not initialized")
 	}
-	res, _, err := h.ImportXMindBytesWithProgress(filename, data, parentFolder, onProgress)
-	return res, err
+	defer v.release()
+	return v.maps.ImportXMindBytesWithProgress(filename, data, parentFolder, onProgress)
 }
 
 // GetAppConfig returns a copy of the current persisted AppConfig.
@@ -263,16 +184,13 @@ func (rt *AppRuntime) SwitchVault(vaultDir string) (string, error) {
 }
 
 func (rt *AppRuntime) dispatchModule(c *gin.Context) {
-	rt.mu.RLock()
-	sub := rt.moduleEngine
-	initialized := rt.appCfg.Initialized
-	rt.mu.RUnlock()
-
-	if !initialized || sub == nil {
+	v := rt.acquireVault()
+	if v == nil {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "vault not initialized"})
 		return
 	}
-	sub.ServeHTTP(c.Writer, c.Request)
+	defer v.release()
+	v.router.ServeHTTP(c.Writer, c.Request)
 }
 
 func (rt *AppRuntime) handleSystemStatus(c *gin.Context) {

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Calendar, Check, Clock, Inbox, Plus, Repeat, Trash2, X } from 'lucide-react';
 import { Select, type SelectOption } from '../../components/Select';
 import { useI18n } from '../../i18n';
-import type { UpdateTodoPayload } from '../../services/todoApi';
+import type { UpdateTodoPayload } from './types';
 import { fromDatetimeLocalValue, toDatetimeLocalValue } from './dateUtils';
 import { RECURRENCE_OPTIONS, type TodoItem, type TodoList, type TodoSubtask } from './types';
 

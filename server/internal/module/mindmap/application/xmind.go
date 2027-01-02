@@ -1,4 +1,4 @@
-package mindmap
+package application
 
 import (
 	"archive/zip"
@@ -14,12 +14,10 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-
-	"github.com/opencortex-dev/opencortex/server/internal/module/assets"
 )
 
 // AssetStoreFunc stores raw extracted image bytes and returns asset metadata.
-type AssetStoreFunc func(origName string, data []byte) (*assets.AssetResponse, error)
+type AssetStoreFunc func(origName string, data []byte) (*AssetRef, error)
 
 // AssetReadFunc retrieves original lossless bytes & metadata for a given asset hash.
 type AssetReadFunc func(hash string) (data []byte, origName string, ext string, mimeType string, err error)
@@ -79,7 +77,7 @@ func ParseXMindWithProgress(zipBytes []byte, storeAsset AssetStoreFunc, onProgre
 		})
 	}
 
-	importedHashes := make(map[string]*assets.AssetResponse)
+	importedHashes := make(map[string]*AssetRef)
 	processedAssets := 0
 	resolveXMindImage := func(src string) *TopicImage {
 		clean := strings.TrimSpace(src)
@@ -233,7 +231,7 @@ func parseContentJSON(raw []byte, resolveImage func(src string) *TopicImage) (Mi
 	for i, rs := range rawSheets {
 		sheetID := asString(rs["id"])
 		if sheetID == "" {
-			sheetID = newID()
+			sheetID = NewID()
 		}
 		title := asString(rs["title"])
 		if title == "" {
@@ -282,7 +280,7 @@ func parseContentJSON(raw []byte, resolveImage func(src string) *TopicImage) (Mi
 
 func parseTopicJSON(m map[string]any, resolveImage func(src string) *TopicImage) TopicNode {
 	if m == nil {
-		return TopicNode{ID: newID(), Title: ""}
+		return TopicNode{ID: NewID(), Title: ""}
 	}
 
 	node := TopicNode{
@@ -291,7 +289,7 @@ func parseTopicJSON(m map[string]any, resolveImage func(src string) *TopicImage)
 		Href:  asString(m["href"]),
 	}
 	if node.ID == "" {
-		node.ID = newID()
+		node.ID = NewID()
 	}
 
 	if branch := asString(m["branch"]); strings.EqualFold(branch, "folded") {
@@ -520,7 +518,7 @@ func parseContentXML(raw []byte, resolveImage func(src string) *TopicImage) (Min
 	for i, s := range parsed.Sheets {
 		sheetID := strings.TrimSpace(s.ID)
 		if sheetID == "" {
-			sheetID = newID()
+			sheetID = NewID()
 		}
 		title := strings.TrimSpace(s.Title)
 		if title == "" {
@@ -554,7 +552,7 @@ func convertXMLTopic(xt xmlTopic, resolveImage func(src string) *TopicImage) Top
 		Collapsed: strings.EqualFold(strings.TrimSpace(xt.Branch), "folded"),
 	}
 	if node.ID == "" {
-		node.ID = newID()
+		node.ID = NewID()
 	}
 
 	if xt.Notes != nil {
@@ -655,7 +653,7 @@ func BuildXMind(doc MindMapDoc, readAsset AssetReadFunc) ([]byte, error) {
 		}
 		sheetMap["id"] = s.ID
 		if sheetMap["id"] == "" {
-			sheetMap["id"] = newID()
+			sheetMap["id"] = NewID()
 		}
 		if _, hasClass := sheetMap["class"]; !hasClass {
 			sheetMap["class"] = "sheet"
@@ -736,7 +734,7 @@ func buildTopicJSON(
 	if node.ID != "" {
 		m["id"] = node.ID
 	} else {
-		m["id"] = newID()
+		m["id"] = NewID()
 	}
 	if _, hasClass := m["class"]; !hasClass {
 		m["class"] = "topic"
@@ -847,7 +845,7 @@ func buildTopicJSON(
 	}
 	if len(props) > 0 {
 		m["style"] = map[string]any{
-			"id":         newID(),
+			"id":         NewID(),
 			"type":       "topic",
 			"properties": props,
 		}
@@ -1076,7 +1074,7 @@ func buildXMindThemeFromSheetTheme(st *SheetTheme, existing any) map[string]any 
 			}
 		}
 		if _, ok := sec["id"]; !ok {
-			sec["id"] = newID()
+			sec["id"] = NewID()
 		}
 		props := make(map[string]any)
 		if curProps, ok := sec["properties"].(map[string]any); ok {

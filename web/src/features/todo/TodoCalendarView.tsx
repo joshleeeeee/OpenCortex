@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Check, ChevronLeft, ChevronRight, Plus, Repeat } from 'lucide-react';
 import { useI18n } from '../../i18n';
-import type { UpdateTodoPayload } from '../../services/todoApi';
+import type { UpdateTodoPayload } from './types';
 import {
   buildMonthGridMonday,
   buildWeekDays,

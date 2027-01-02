@@ -3,15 +3,54 @@ package todo
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strconv"
+	"sync"
 	"testing"
 
 	"github.com/gin-gonic/gin"
 	"github.com/opencortex-dev/opencortex/server/internal/storage"
 )
+
+func TestConcurrentTodoWrites(t *testing.T) {
+	r := setupTestRouter(t)
+	const count = 24
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := range count {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			body := fmt.Sprintf(`{"title":"parallel-%d","subtasks":[{"title":"child"}]}`, i)
+			req := httptest.NewRequest(http.MethodPost, "/api/todos", bytes.NewBufferString(body))
+			req.Header.Set("Content-Type", "application/json")
+			w := httptest.NewRecorder()
+			<-start
+			r.ServeHTTP(w, req)
+			if w.Code != http.StatusCreated {
+				t.Errorf("create %d: HTTP %d %s", i, w.Code, w.Body)
+			}
+		}()
+	}
+	close(start)
+	wg.Wait()
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/todos", nil))
+	var result struct {
+		Todos []TodoItem `json:"todos"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil || len(result.Todos) != count {
+		t.Fatalf("got %d tasks, want %d: %v", len(result.Todos), count, err)
+	}
+	for _, item := range result.Todos {
+		if len(item.Subtasks) != 1 || item.Subtasks[0].TodoID != item.ID {
+			t.Fatalf("invalid subtask for %s", item.ID)
+		}
+	}
+}
 
 func setupTestRouter(t *testing.T) *gin.Engine {
 	t.Helper()
@@ -24,7 +63,7 @@ func setupTestRouter(t *testing.T) *gin.Engine {
 	t.Cleanup(func() { _ = db.Close() })
 
 	r := gin.New()
-	NewHandler(db).Register(r.Group("/api/todos"))
+	NewSQLiteHandler(db).Register(r.Group("/api/todos"))
 	return r
 }
 
